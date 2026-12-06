@@ -42,6 +42,17 @@ actionable insights for operations and marketing.
 
 ---
 
+### 4. [Customer Segmentation](./Customer-Segmentation/)
+**Unsupervised Learning | Customer Analytics | Marketing Experiment Design**
+
+Compares simple purchase-behavior rules with K-means. A fixed holdout and
+sensitivity checks show why the simpler rules are more useful for deciding
+which marketing messages to test.
+
+`Python` `pandas` `scikit-learn` `matplotlib` `seaborn`
+
+---
+
 ## Environment Setup
 
 ```bash

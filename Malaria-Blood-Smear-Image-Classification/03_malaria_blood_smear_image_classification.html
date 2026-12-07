@@ -1,0 +1,1797 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Malaria Blood-Smear Image Classification</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f9;color:#162932;font:16px/1.6 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:32px clamp(16px,4vw,40px) 64px}
+h1,h2,h3{line-height:1.2}h1{border-top:5px solid #17675e;padding-top:.5em;font-size:clamp(2rem,5vw,3.1rem)}
+h2{margin-top:1.8em;border-top:1px solid #cdd8df;padding-top:.65em}
+p{max-width:85ch}.summary,nav,details,.table-wrap{margin:1rem 0;border:1px solid #d8e1e5;border-radius:8px;background:white}
+.summary,nav{padding:12px 18px}.summary{background:#eaf4f2}.summary h2,nav h2{border:0;margin:0}
+a,p code{overflow-wrap:anywhere}a,summary{color:#075e55}summary{cursor:pointer;font-weight:650;padding:.6em .9em}
+pre,.table-wrap{overflow:auto}pre{margin:0;padding:1em;background:#eef3f5}code{font-size:.92em}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{padding:.45em .65em;border-bottom:1px solid #e0e7ea;text-align:left}
+th{background:#edf4f4}td{font-variant-numeric:tabular-nums}meter{width:min(10em,20vw);accent-color:#17675e}
+:focus-visible{outline:3px solid #126c63}@media print{body{background:white}.table-wrap{break-inside:avoid}}
+</style></head><body><main><h1>Malaria Blood-Smear Image Classification</h1>
+<h3>Final evaluation on held-out patients</h3>
+<p><strong>Rob Shypitka</strong></p>
+<section class="summary"><h2>Executive Summary</h2>
+<p><strong>Frozen ResNet-18 reached 95.49% sensitivity and 88.95% specificity at the locked 0.30 cutoff. Specificity fell below the 90% target.</strong> Across 4,657 cells from 40 held-out patients, it detected 1,819 of 1,905 parasitized cells and correctly cleared 2,448 of 2,752 uninfected cells.</p>
+<p>Against the color histogram at its locked 0.34 cutoff, ResNet missed <strong>171 fewer parasitized cells</strong> (86 versus 257) and raised <strong>122 more false positives</strong> (304 versus 182). Whole-patient bootstrap 95% intervals were <strong>93.76% to 96.97%</strong> for ResNet sensitivity and <strong>85.38% to 92.06%</strong> for specificity.</p>
+<p>Keep ResNet as the educational reference when detecting more parasitized cells is the priority. Five patients contributed 60 of its 86 misses. These cell-level results come from one collection. Independent slide identities and patient-level diagnostic performance remain unverified.</p></section>
+<nav aria-label="Contents"><h2>Contents</h2>
+<ol>
+<li><a href="#section-1">Study question</a></li>
+<li><a href="#section-2">Provenance and reuse rights</a></li>
+<li><a href="#section-3">Image integrity and duplicate audit</a></li>
+<li><a href="#section-4">Reconcile the class labels</a></li>
+<li><a href="#section-5">What the groups identify</a></li>
+<li><a href="#section-6">Lock the patient-grouped holdout</a></li>
+<li><a href="#section-7">Development folds and decision criteria</a></li>
+<li><a href="#section-8">Fixed image representations</a></li>
+<li><a href="#section-9">Patient-grouped model comparison</a></li>
+<li><a href="#section-10">Threshold tradeoff</a></li>
+<li><a href="#section-11">Where errors concentrate</a></li>
+<li><a href="#section-12">Development decision</a></li>
+<li><a href="#section-13">Final test lock</a></li>
+<li><a href="#section-14">Performance on the fixed holdout</a></li>
+<li><a href="#section-15">Uncertainty and concentration of misses</a></li>
+<li><a href="#section-16">Recommendation and limits</a></li>
+<li><a href="#section-17">Run details</a></li>
+</ol></nav>
+<p><a id="section-1"></a></p>
+<h2>1. Study question</h2>
+<p>Can an image classifier distinguish a parasitized red-cell crop from an uninfected crop from a patient absent from training? Each observation is one segmented cell from a thin smear. A false negative is a parasitized <strong>cell</strong> classified as uninfected. An uninfected cell can come from a patient with malaria.</p>
+<p>Before comparing models, the audit checks whether the PNGs are readable and distinct, whether the course labels match the original annotations, and whether the supplied test folder contains new patients.</p>
+<p><a id="section-2"></a></p>
+<h2>2. Provenance and reuse rights</h2>
+<p><strong>Data.</strong> NLM’s Lister Hill National Center for Biomedical Communications hosts the segmented red-cell archive and two class-specific mapping files. Rajaraman et al. describe thin smears collected at Chittagong Medical College Hospital, Bangladesh, from 150 patients with <em>P. falciparum</em> and 50 healthy controls. Use the single-cell download listed separately from the 193-patient full-smear dataset. <a href="https://doi.org/10.7717/peerj.4568">Original study</a> · <a href="https://www.lhncbc.nlm.nih.gov/LHC-downloads/mobile-app.html">NLM collection notes</a> · <a href="https://lhncbc.nlm.nih.gov/LHC-research/LHC-projects/image-processing/malaria-datasheet.html">NLM datasheet</a></p>
+<p><strong>Download and reuse.</strong> NLM makes these files publicly downloadable without a signed agreement. Users must credit NLM and avoid implying endorsement. For redistributed data, NLM requires current data or a conspicuous notice about currency and accuracy. Third-party rights may apply. This report describes a checksum-pinned snapshot. The single-cell listing and archive provide no explicit collection-specific redistribution license for the crops or mappings. The paper’s public-domain dedication applies to the paper. <a href="https://data.lhncbc.nlm.nih.gov/public/Malaria/index.html">Official files</a> · <a href="https://www.nlm.nih.gov/databases/download.html">NLM download terms</a></p>
+<p><strong>Weights.</strong> TorchVision maintainers and contributors provide the ImageNet-1K V1 checkpoint for the ResNet-18 architecture of He et al. TorchVision distinguishes its BSD-3-Clause software license from possible training-data terms on pretrained weights. This report credits the upstream checkpoint and links to it for local use. A separate grant to redistribute this checkpoint was not verified. <a href="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet18.html">TorchVision ResNet-18</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet paper</a> · <a href="https://github.com/pytorch/vision#pre-trained-model-license">TorchVision pretrained model terms</a></p>
+<p><strong>Reproduction.</strong> Place the three official NLM inputs in <code>data/</code> and the pinned weight file in <code>data/weights/</code> as described in the project README. The public analysis reads NLM inputs directly. Comparisons with the earlier course packaging are historical aggregate findings.</p>
+<details><summary>Python · Cell 1</summary><pre><code>import ast
+import csv
+import hashlib
+import io
+import struct
+import sys
+from importlib.metadata import version
+from pathlib import Path
+from zipfile import BadZipFile, ZipFile
+
+import pandas as pd
+from IPython.display import HTML, display
+from PIL import Image
+
+reference = Path(&quot;data&quot;)
+original_zip = reference / &quot;cell_images.zip&quot;
+labels = [&quot;parasitized&quot;, &quot;uninfected&quot;]
+maps = {label: reference / f&quot;patientid_cellmapping_{label}.csv&quot; for label in labels}
+
+# Pin the original crops and both label mappings before joining them.
+checksums = {
+    original_zip: &quot;0a949556b2414159b5100192609805376654c4266d8d187be9b1922fad43c668&quot;,
+    maps[&quot;parasitized&quot;]: &quot;d0367e513397404e980baee2a641bce9ce329a22e62ea9007962dfca2f8418d3&quot;,
+    maps[&quot;uninfected&quot;]: &quot;a8577b21e7154724f4bbd18326218e2c63a99b22ab372b79a7530d36df6dab78&quot;,
+}
+for path, expected in checksums.items():
+    with path.open(&quot;rb&quot;) as stream:
+        assert hashlib.file_digest(stream, &quot;sha256&quot;).hexdigest() == expected</code></pre></details>
+<p><a id="section-3"></a></p>
+<h2>3. Image integrity and duplicate audit</h2>
+<p>Verify each official PNG, reopen it and decode its pixels. Hash the file bytes and the decoded RGB pixels with their dimensions. The second check catches identical images stored with different PNG encodings.</p>
+<details><summary>Python · Cell 2</summary><pre><code>records = []
+with ZipFile(original_zip) as archive:
+    for member in archive.infolist():
+        if not member.filename.lower().endswith(&quot;.png&quot;):
+            continue
+        supplied, folder, name = Path(member.filename).parts
+        assert supplied == &quot;cell_images&quot; and folder.lower() in labels
+        byte_hash = pixel_hash = None
+        try:
+            blob = archive.read(member)
+            byte_hash = hashlib.sha256(blob).hexdigest()
+            with Image.open(io.BytesIO(blob)) as image:
+                assert image.format == &quot;PNG&quot;
+                image.verify()
+            with Image.open(io.BytesIO(blob)) as image:
+                image.load()
+                # Include shape so equal-length byte streams of different dimensions stay distinct.
+                rgb = image.convert(&quot;RGB&quot;)
+                pixel_hash = hashlib.sha256(struct.pack(&quot;&gt;II&quot;, *rgb.size) + rgb.tobytes()).hexdigest()
+        except (OSError, BadZipFile, SyntaxError, ValueError):
+            pass
+        records.append((name, supplied, folder, byte_hash, pixel_hash))
+
+# Keep the ZIP directory spelling for byte lookup. Ground truth comes from the NLM mappings.
+cells = pd.DataFrame(records, columns=[&quot;name&quot;, &quot;supplied&quot;, &quot;folder_label&quot;, &quot;bytes&quot;, &quot;pixels&quot;])
+assert cells.name.is_unique and len(cells) == 27558
+cells[&quot;unreadable&quot;] = cells.pixels.isna()
+display(cells.groupby(&quot;folder_label&quot;).agg(Cells=(&quot;name&quot;, &quot;size&quot;), Unreadable=(&quot;unreadable&quot;, &quot;sum&quot;)))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Cells</th>
+      <th>Unreadable</th>
+    </tr>
+    <tr>
+      <th>folder_label</th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Parasitized</th>
+      <td>13779</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>Uninfected</th>
+      <td>13779</td>
+      <td>0</td>
+    </tr>
+  </tbody>
+</table></div>
+<details><summary>Python · Cell 3</summary><pre><code>duplicate_counts = pd.Series({
+    &quot;Duplicate PNG files&quot;: cells[&quot;bytes&quot;].duplicated().sum(),
+    &quot;Duplicate decoded RGB crops&quot;: cells[&quot;pixels&quot;].duplicated().sum(),
+    &quot;Unreadable PNGs&quot;: cells.unreadable.sum(),
+}, name=&quot;Count&quot;)
+display(duplicate_counts.to_frame())
+assert duplicate_counts.eq(0).all()</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Count</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Duplicate PNG files</th>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>Duplicate decoded RGB crops</th>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>Unreadable PNGs</th>
+      <td>0</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>The public archive contains 13,779 crops in each class. All 27,558 decoded. Neither file bytes nor decoded pixels revealed an exact duplicate. These checks cannot identify every overlapping field, resize or rotation.</p>
+<p><a id="section-4"></a></p>
+<h2>4. Reconcile the class labels</h2>
+<p>Join each official crop to its NLM patient mapping and require agreement between the mapped cell label and the original archive folder. Keep the earlier comparison to the private course folders as a recorded audit. The public collection does not contain those train/test assignments.</p>
+<details><summary>Python · Cell 4</summary><pre><code># The headerless CSVs store each patient entry&#x27;s filenames as one padded list.
+mapping = []
+for label, path in maps.items():
+    with path.open(encoding=&quot;utf-8-sig&quot;, newline=&quot;&quot;) as stream:
+        for row in csv.reader(stream):
+            entry = row[0].strip()
+            names = ast.literal_eval(&quot;,&quot;.join(part for part in row[1:] if part.strip()))
+            mapping.extend((name, entry, label) for name in names)
+mapped = pd.DataFrame(mapping, columns=[&quot;name&quot;, &quot;entry&quot;, &quot;nlm_label&quot;])
+
+assert set(cells.name) == set(mapped.name)
+cells = cells.merge(mapped, on=&quot;name&quot;, validate=&quot;one_to_one&quot;)
+assert cells.nlm_label.eq(cells.folder_label.str.lower()).all()
+display(cells.groupby(&quot;nlm_label&quot;).size().rename(&quot;Cells matching the NLM folder and mapping&quot;).to_frame())</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Cells matching the NLM folder and mapping</th>
+    </tr>
+    <tr>
+      <th>nlm_label</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>parasitized</th>
+      <td>13779</td>
+    </tr>
+    <tr>
+      <th>uninfected</th>
+      <td>13779</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>The original audit matched all 27,558 course crops to NLM by filename and exact bytes. <strong>1,397 course labels disagreed with NLM</strong>, including 750 course-parasitized crops labeled uninfected by NLM and 647 in the opposite direction. The reason for the changes is unknown. Every model uses the NLM labels.</p>
+<table>
+<thead>
+<tr>
+<th>Historical course assignment</th>
+<th style="text-align: right;">NLM parasitized</th>
+<th style="text-align: right;">NLM uninfected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Train, parasitized</td>
+<td style="text-align: right;">11,879</td>
+<td style="text-align: right;">703</td>
+</tr>
+<tr>
+<td>Train, uninfected</td>
+<td style="text-align: right;">559</td>
+<td style="text-align: right;">11,817</td>
+</tr>
+<tr>
+<td>Test, parasitized</td>
+<td style="text-align: right;">1,253</td>
+<td style="text-align: right;">47</td>
+</tr>
+<tr>
+<td>Test, uninfected</td>
+<td style="text-align: right;">88</td>
+<td style="text-align: right;">1,212</td>
+</tr>
+</tbody>
+</table>
+<p><a id="section-5"></a></p>
+<h2>5. What the groups identify</h2>
+<p><strong>Confirmed by the publisher.</strong> NLM provides a patient-to-cell mapping for each class. Normal cells from infected patients occur in the uninfected mapping. NLM also documents one patient acquired with two microscopes, accounting for 151 parasitized mapping entries across 150 patients. Merge just those two entries across both classes. <a href="https://www.lhncbc.nlm.nih.gov/LHC-downloads/mobile-app.html">NLM mapping explanation</a></p>
+<p><strong>Inferred from the name.</strong> The string before <code>_IMG_</code> matches the NLM mapping entry for every crop in this archive. It can include the microscope, so treating each distinct prefix as a person would overcount. Removing just the terminal <code>_cell_&lt;number&gt;.png</code> gives an apparent parent-image or field stem. The mappings contain no separate physical slide ID. Multiple microscope fields may come from one slide.</p>
+<details><summary>Python · Cell 5</summary><pre><code>cells[&quot;prefix&quot;] = cells.name.str.split(&quot;_IMG_&quot;, n=1).str[0]
+cells[&quot;field&quot;] = cells.name.str.extract(r&quot;^(.+)_cell_\d+\.png$&quot;, expand=False)
+assert cells.field.notna().all() and cells.prefix.eq(cells.entry).all()
+
+# NLM documents one patient appearing under two microscope-specific entries.
+aliases = set(cells.loc[cells.entry.str.endswith((&quot;thinOriginalOlympusCX21&quot;, &quot;thin_Original_Motic&quot;)), &quot;entry&quot;])
+roots = {entry.split(&quot;thin&quot;)[0] for entry in aliases}
+assert len(aliases) == 2 and len(roots) == 1
+cells[&quot;patient&quot;] = cells.entry.replace(dict.fromkeys(aliases, next(iter(roots))))
+assert cells.groupby(&quot;field&quot;).patient.nunique().max() == 1
+display(pd.Series({
+    &quot;NLM mapping entries across both classes&quot;: cells.entry.nunique(),
+    &quot;Distinct entries after documented microscope alias merge&quot;: cells.patient.nunique(),
+    &quot;Patients with parasitized cells&quot;: cells.loc[cells.nlm_label == &quot;parasitized&quot;, &quot;patient&quot;].nunique(),
+    &quot;Patients with uninfected cells&quot;: cells.loc[cells.nlm_label == &quot;uninfected&quot;, &quot;patient&quot;].nunique(),
+    &quot;Inferred parent image stems&quot;: cells.field.nunique(),
+}, name=&quot;Count&quot;).to_frame())</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Count</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>NLM mapping entries across both classes</th>
+      <td>201</td>
+    </tr>
+    <tr>
+      <th>Distinct entries after documented microscope alias merge</th>
+      <td>200</td>
+    </tr>
+    <tr>
+      <th>Patients with parasitized cells</th>
+      <td>150</td>
+    </tr>
+    <tr>
+      <th>Patients with uninfected cells</th>
+      <td>200</td>
+    </tr>
+    <tr>
+      <th>Inferred parent image stems</th>
+      <td>1408</td>
+    </tr>
+  </tbody>
+</table></div>
+<details><summary>Python · Cell 6</summary><pre><code># A cell label and its source patient&#x27;s diagnostic status are different quantities.
+by_patient = pd.crosstab(cells.patient, cells.nlm_label)
+cohort = pd.Series({
+    &quot;Patients contributing parasitized cells&quot;: by_patient.parasitized.gt(0).sum(),
+    &quot;Patients contributing only uninfected cells&quot;: by_patient.parasitized.eq(0).sum(),
+    &quot;Patients contributing both cell labels&quot;: by_patient.gt(0).all(axis=1).sum(),
+}, name=&quot;Patients&quot;)
+display(cohort.to_frame())</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Patients</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Patients contributing parasitized cells</th>
+      <td>150</td>
+    </tr>
+    <tr>
+      <th>Patients contributing only uninfected cells</th>
+      <td>50</td>
+    </tr>
+    <tr>
+      <th>Patients contributing both cell labels</th>
+      <td>150</td>
+    </tr>
+  </tbody>
+</table></div>
+<p><strong>Historical course split.</strong> The audit compared the supplied train and test folders after reconciling labels. The same patient could contribute cells to both class rows.</p>
+<table>
+<thead>
+<tr>
+<th>NLM class in course test folder</th>
+<th style="text-align: right;">Test patients</th>
+<th style="text-align: right;">Also in train, same class</th>
+<th style="text-align: right;">Shared inferred parent fields</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Parasitized</td>
+<td style="text-align: right;">28</td>
+<td style="text-align: right;">28</td>
+<td style="text-align: right;">140</td>
+</tr>
+<tr>
+<td>Uninfected</td>
+<td style="text-align: right;">44</td>
+<td style="text-align: right;">44</td>
+<td style="text-align: right;">282</td>
+</tr>
+<tr>
+<td>Across classes</td>
+<td style="text-align: right;">44</td>
+<td style="text-align: right;">44</td>
+<td style="text-align: right;">321</td>
+</tr>
+</tbody>
+</table>
+<h4>Observations</h4>
+<p>Using NLM labels, <strong>all 28</strong> patients contributing parasitized test cells and <strong>all 44</strong> contributing uninfected test cells are also present in training within the same class. These sets overlap. The test folder contains 44 distinct patients in total. Using the supplied labels gives 27 and 44 shared patients. Across classes, all 2,600 test cells have a patient in training and all 321 test parent-image stems appear there too. Unique crop bytes do not prevent this leakage.</p>
+<p><a id="section-6"></a></p>
+<h2>6. Lock the patient-grouped holdout</h2>
+<p>Use the entire publisher cohort with the reconciled NLM labels. Divide the 200 mapped patients into those contributing at least one parasitized crop (150) and those contributing only uninfected crops (50). Reserve one fifth of each group. Rank patients by a fixed seeded hash within each stratum, with no use of image features or predictions. Different patients contribute different numbers of cells.</p>
+<p>Keep all crops from a patient together. Verify the partition against both duplicate definitions and the inferred parent-image stem. If a future version introduces exact copies across patients, group the connected patients together before splitting or resolve their identity. A checksum locks the current holdout without exporting a patient or image list.</p>
+<details><summary>Python · Cell 7</summary><pre><code>SEED = 42
+positive = cells.nlm_label.eq(&quot;parasitized&quot;).groupby(cells.patient).any()
+holdout_patients = set()
+for has_positive in (True, False):
+    stratum = positive.index[positive == has_positive]
+    # Hash ranking makes the fixed draw independent of archive and dataframe order.
+    def rank(patient):
+        return hashlib.sha256(f&quot;malaria-v1:{SEED}|{patient}&quot;.encode()).hexdigest()
+    holdout_patients.update(sorted(stratum, key=rank)[:len(stratum) // 5])
+
+cells[&quot;partition&quot;] = cells.patient.isin(holdout_patients).map({True: &quot;Holdout&quot;, False: &quot;Development&quot;})
+partition = pd.crosstab(cells.partition, cells.nlm_label).reindex([&quot;Development&quot;, &quot;Holdout&quot;])
+partition[&quot;Total cells&quot;] = partition.sum(axis=1)
+partition[&quot;Patients&quot;] = cells.groupby(&quot;partition&quot;).patient.nunique()
+partition[&quot;Patients with positive cells&quot;] = cells.loc[cells.nlm_label == &quot;parasitized&quot;].groupby(&quot;partition&quot;).patient.nunique()
+display(partition)</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>nlm_label</th>
+      <th>parasitized</th>
+      <th>uninfected</th>
+      <th>Total cells</th>
+      <th>Patients</th>
+      <th>Patients with positive cells</th>
+    </tr>
+    <tr>
+      <th>partition</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Development</th>
+      <td>11874</td>
+      <td>11027</td>
+      <td>22901</td>
+      <td>160</td>
+      <td>120</td>
+    </tr>
+    <tr>
+      <th>Holdout</th>
+      <td>1905</td>
+      <td>2752</td>
+      <td>4657</td>
+      <td>40</td>
+      <td>30</td>
+    </tr>
+  </tbody>
+</table></div>
+<details><summary>Python · Cell 8</summary><pre><code>keys = {&quot;Mapped patient&quot;: &quot;patient&quot;, &quot;Original map entry&quot;: &quot;entry&quot;, &quot;Inferred parent image&quot;: &quot;field&quot;,
+        &quot;PNG bytes&quot;: &quot;bytes&quot;, &quot;Decoded RGB and dimensions&quot;: &quot;pixels&quot;}
+dev_rows = cells.partition.eq(&quot;Development&quot;)
+crossing = pd.Series({label: len(set(cells.loc[dev_rows, key]) &amp; set(cells.loc[~dev_rows, key]))
+                      for label, key in keys.items()}, name=&quot;Shared across the fixed split&quot;)
+display(crossing.to_frame())
+assert crossing.eq(0).all()
+reserved = sorted(cells.loc[cells.partition == &quot;Holdout&quot;, &quot;name&quot;])
+digest = hashlib.sha256(&quot;\n&quot;.join(reserved).encode()).hexdigest()
+assert digest == &quot;e91abca6b067654ce04f73bb161146e5a443169dcefa457ba70dd0a9f9c04ca4&quot;</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Shared across the fixed split</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Mapped patient</th>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>Original map entry</th>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>Inferred parent image</th>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>PNG bytes</th>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>Decoded RGB and dimensions</th>
+      <td>0</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>The fixed holdout contains <strong>30 patients contributing parasitized cells and 10 contributing only uninfected cells</strong>. It has 1,905 parasitized and 2,752 uninfected crops. Development has 11,874 and 11,027 respectively. Reserving 20% of patients yields 16.9% of cells.</p>
+<p>Membership is disjoint on the publisher’s mapped patients. Physical slide separation cannot be checked independently because the single-cell release lacks a slide key. At the audit stage, holdout access covered integrity, assignment and aggregate counts. The team selected the model and thresholds on development cells alone.</p>
+<p><a id="section-7"></a></p>
+<h2>7. Development folds and decision criteria</h2>
+<p>Sections 7 through 12 use only development patients for feature extraction, fitting, threshold selection and error analysis. Split the 160 development patients into five fixed validation folds. Within each fold, both training and validation must contain both NLM cell labels and share zero patients and zero inferred parent images. Every development cell receives one outer out-of-fold score from each method.</p>
+<p><strong>Before choosing a threshold</strong>, set the specificity floor at <strong>90%</strong>, as proposed in the audit. This caps false alerts at one in ten truly uninfected development cells when selecting the operating point. It prevents an always-positive classifier from winning on sensitivity alone. This is an educational tradeoff without a clinical cost or safety standard behind it. A threshold transfers to an unseen fold without a guarantee of 90% specificity there.</p>
+<p><strong>Decision rule.</strong> Use the histogram model as the simpler learned reference. Choose frozen ResNet only if its pooled sensitivity increases by at least two percentage points and its sensitivity is higher in at least four of five outer folds, with the same specificity constraint used to select both methods’ thresholds. These are study assumptions. Inspect achieved specificity and patient variation alongside that rule. The majority-class baseline has no adjustable operating threshold.</p>
+<details><summary>Python · Cell 9</summary><pre><code>import numpy as np
+import torch
+from PIL import ImageOps
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from threadpoolctl import threadpool_limits
+from torchvision.models import resnet18, ResNet18_Weights
+from torchvision.transforms import Normalize, ToTensor
+
+dev = cells.loc[cells.partition.eq(&quot;Development&quot;)].sort_values(&quot;name&quot;).reset_index(drop=True)
+assert len(dev) == 22901 and dev.patient.nunique() == 160
+assert set(dev.name).isdisjoint(reserved) and set(dev.patient).isdisjoint(holdout_patients)
+y = dev.nlm_label.eq(&quot;parasitized&quot;).to_numpy(dtype=int)
+has_positive = pd.Series(y, index=dev.patient).groupby(level=0).any()
+fold_for_patient = {}
+for stratum in [True, False]:
+    patients = has_positive.index[has_positive == stratum]
+    # Round-robin within each stratum gives each fold 24 patients with positive cells and 8 others.
+    ordered = sorted(patients, key=lambda p: hashlib.sha256(f&quot;folds:{SEED}|{p}&quot;.encode()).digest())
+    fold_for_patient.update({p: i % 5 + 1 for i, p in enumerate(ordered)})
+fold = dev.patient.map(fold_for_patient).to_numpy(dtype=int)
+fold_ids = np.arange(1, 6)
+fold_rows = []
+for f in fold_ids:
+    train, valid = dev.loc[fold != f], dev.loc[fold == f]
+    patients_shared = len(set(train.patient) &amp; set(valid.patient))
+    fields_shared = len(set(train.field) &amp; set(valid.field))
+    assert patients_shared == fields_shared == 0
+    assert train.nlm_label.nunique() == valid.nlm_label.nunique() == 2
+    fold_rows.append([f, train.patient.nunique(), valid.patient.nunique(), len(train),
+                      int(y[fold == f].sum()), int((y[fold == f] == 0).sum()), patients_shared, fields_shared])
+display(pd.DataFrame(fold_rows, columns=[&quot;Fold&quot;, &quot;Training patients&quot;, &quot;Validation patients&quot;, &quot;Training cells&quot;,
+                                        &quot;Validation positive&quot;, &quot;Validation negative&quot;, &quot;Shared patients&quot;,
+                                        &quot;Shared parent images&quot;]).set_index(&quot;Fold&quot;))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Training patients</th>
+      <th>Validation patients</th>
+      <th>Training cells</th>
+      <th>Validation positive</th>
+      <th>Validation negative</th>
+      <th>Shared patients</th>
+      <th>Shared parent images</th>
+    </tr>
+    <tr>
+      <th>Fold</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>1</th>
+      <td>128</td>
+      <td>32</td>
+      <td>18545</td>
+      <td>2159</td>
+      <td>2197</td>
+      <td>0</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>128</td>
+      <td>32</td>
+      <td>19013</td>
+      <td>1690</td>
+      <td>2198</td>
+      <td>0</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>128</td>
+      <td>32</td>
+      <td>19000</td>
+      <td>1724</td>
+      <td>2177</td>
+      <td>0</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>128</td>
+      <td>32</td>
+      <td>17987</td>
+      <td>2724</td>
+      <td>2190</td>
+      <td>0</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <th>5</th>
+      <td>128</td>
+      <td>32</td>
+      <td>17059</td>
+      <td>3577</td>
+      <td>2265</td>
+      <td>0</td>
+      <td>0</td>
+    </tr>
+  </tbody>
+</table></div>
+<p><a id="section-8"></a></p>
+<h2>8. Fixed image representations</h2>
+<p><strong>Color histogram.</strong> Count 16 equally spaced bins per RGB channel on the original crop, excluding only pixels whose three channels are all zero. Divide by each crop’s foreground pixel count. This gives 48 features per cell. No color distribution is learned across images.</p>
+<p><strong>Frozen ResNet-18.</strong> Use Torchvision’s ImageNet-1K V1 weights with the classification layer removed. Preserve the whole cell by resizing proportionally and padding to 224 × 224. Use the weights’ ImageNet mean and standard deviation. Keep the network in evaluation mode so batch-normalization statistics stay fixed. Extract the 512 global-average-pooled features with gradients disabled. There is no image augmentation or backbone fine-tuning in this comparison. <a href="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet18.html">Torchvision weights and architecture</a></p>
+<p>The two fixed representations can be computed once per development crop because neither uses labels or learns from the cohort. At prediction time neither model receives the patient, source folder or source filename. The feature matrices and cell scores stay in memory.</p>
+<details><summary>Python · Cell 10</summary><pre><code>torch.manual_seed(SEED)
+torch.set_num_threads(6)
+device = torch.device(&quot;mps&quot; if torch.backends.mps.is_available() else &quot;cpu&quot;)
+weights = ResNet18_Weights.IMAGENET1K_V1
+weight_path = reference / &quot;weights&quot; / Path(weights.url).name
+with weight_path.open(&quot;rb&quot;) as stream:
+    weight_sha = hashlib.file_digest(stream, &quot;sha256&quot;).hexdigest()
+assert weight_sha == &quot;f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec&quot;
+backbone = resnet18(weights=None)
+backbone.load_state_dict(torch.load(weight_path, map_location=&quot;cpu&quot;, weights_only=True))
+backbone.fc = torch.nn.Identity()
+backbone.requires_grad_(False).eval().to(device)
+assert not any(layer.training for layer in backbone.modules())
+to_tensor = ToTensor()
+normalize = Normalize(weights.transforms().mean, weights.transforms().std)
+
+def histogram(image):
+    rgb = np.asarray(image)
+    foreground = rgb[np.any(rgb != 0, axis=2)]
+    # Exclude black padding so the histogram describes stain colors rather than empty area.
+    counts = [np.bincount(foreground[:, c] // 16, minlength=16) for c in range(3)]
+    return np.concatenate(counts) / max(len(foreground), 1)
+
+def extract_features(frame):
+    hist = np.empty((len(frame), 48), dtype=np.float32)
+    emb = np.empty((len(frame), 512), dtype=np.float32)
+    batch_size = 48
+    with ZipFile(original_zip) as archive, torch.inference_mode():
+        for start in range(0, len(frame), batch_size):
+            batch = []
+            for i, row in enumerate(frame.iloc[start:start + batch_size].itertuples(), start):
+                path = f&quot;{row.supplied}/{row.folder_label}/{row.name}&quot;
+                with Image.open(io.BytesIO(archive.read(path))) as crop:
+                    rgb = crop.convert(&quot;RGB&quot;)
+                    hist[i] = histogram(rgb)
+                    whole = ImageOps.pad(rgb, (224, 224), method=Image.Resampling.BILINEAR, color=(0, 0, 0))
+                    batch.append(normalize(to_tensor(whole)))
+            emb[start:start + len(batch)] = backbone(torch.stack(batch).to(device)).cpu().numpy()
+    assert np.isfinite(hist).all() and np.isfinite(emb).all()
+    return hist, emb
+
+hist, emb = extract_features(dev)
+display(pd.Series({&quot;Development cells&quot;: len(dev), &quot;Histogram features&quot;: hist.shape[1],
+                   &quot;Pooled ResNet features&quot;: emb.shape[1], &quot;Embedding device&quot;: str(device),
+                   &quot;Weights&quot;: str(weights)}, name=&quot;Feature extraction&quot;).to_frame())</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Feature extraction</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Development cells</th>
+      <td>22901</td>
+    </tr>
+    <tr>
+      <th>Histogram features</th>
+      <td>48</td>
+    </tr>
+    <tr>
+      <th>Pooled ResNet features</th>
+      <td>512</td>
+    </tr>
+    <tr>
+      <th>Embedding device</th>
+      <td>mps</td>
+    </tr>
+    <tr>
+      <th>Weights</th>
+      <td>ResNet18_Weights.IMAGENET1K_V1</td>
+    </tr>
+  </tbody>
+</table></div>
+<p><a id="section-9"></a></p>
+<h2>9. Patient-grouped model comparison</h2>
+<p>The majority method predicts the more common NLM cell class in each training fold, with an uninfected call on a tie. For both learned methods, fit a standard scaler and L2 logistic classifier (C = 1, no class weights) from scratch in each training partition.</p>
+<p><strong>Nested threshold check.</strong> Hold out one development fold. Use the remaining four as inner validation folds in turn, fitting each inner scaler and classifier on the other three. Pool those inner scores to choose a cutoff, then apply it to the untouched outer fold’s scores. Choose among cutoffs from 0.00 to 1.00 in steps of 0.01. Maximize sensitivity subject to the specificity floor, then maximize specificity and take the larger cutoff on any remaining tie. Repeating this for all five outer folds estimates how well the threshold-selection procedure transfers.</p>
+<p>The first table pools the outer predictions and the second shows fold variation. Confusion counts are shown as TN, FP, FN and TP. Matrix rows are true uninfected and parasitized cells, columns are predicted uninfected and parasitized. Sensitivity is TP / (TP + FN). Specificity is TN / (TN + FP).</p>
+<details><summary>Python · Cell 11</summary><pre><code>FLOOR = 0.90
+GRID = np.arange(101) / 100
+METHODS = [&quot;Majority&quot;, &quot;Color histogram&quot;, &quot;Frozen ResNet-18&quot;]
+LEARNED = METHODS[1:]
+MIN_GAIN = 0.02
+MIN_FOLDS = 4
+
+def counts(truth, calls):
+    pos = truth == 1
+    return {&quot;TN&quot;: int((~pos &amp; ~calls).sum()), &quot;FP&quot;: int((~pos &amp; calls).sum()),
+            &quot;FN&quot;: int((pos &amp; ~calls).sum()), &quot;TP&quot;: int((pos &amp; calls).sum())}
+
+def performance(truth, calls):
+    m = counts(truth, calls)
+    return {**m, &quot;Sensitivity&quot;: m[&quot;TP&quot;] / (m[&quot;TP&quot;] + m[&quot;FN&quot;]),
+            &quot;Specificity&quot;: m[&quot;TN&quot;] / (m[&quot;TN&quot;] + m[&quot;FP&quot;])}
+
+def select_threshold(truth, scores):
+    # Among feasible cutoffs, first avoid misses, then false alerts; ties use the higher cutoff.
+    options = [(t, performance(truth, scores &gt;= t)) for t in GRID]
+    feasible = [(t, m) for t, m in options if m[&quot;Specificity&quot;] &gt;= FLOOR]
+    return max(feasible, key=lambda row: (row[1][&quot;Sensitivity&quot;], row[1][&quot;Specificity&quot;], row[0]))[0]
+
+def fit_logistic(features, target):
+    estimator = make_pipeline(StandardScaler(), LogisticRegression(
+        C=1.0, solver=&quot;lbfgs&quot;, max_iter=1500, tol=1e-5, random_state=SEED))
+    estimator.fit(features, target)
+    assert estimator.classes_.tolist() == [0, 1]
+    assert estimator[-1].n_iter_.max() &lt; estimator[-1].max_iter
+    return estimator
+
+def predict_logistic(features, train, valid):
+    return fit_logistic(features[train], y[train]).predict_proba(features[valid])[:, 1]
+
+oof = {name: np.full(len(dev), np.nan) for name in METHODS}
+nested_calls = {name: np.zeros(len(dev), dtype=bool) for name in METHODS}
+outer_rows = []
+for f in fold_ids:
+    valid = fold == f
+    train = ~valid
+    majority = int(y[train].mean() &gt; .5)
+    oof[&quot;Majority&quot;][valid] = majority
+    nested_calls[&quot;Majority&quot;][valid] = bool(majority)
+    outer_rows.append([f, &quot;Majority&quot;, np.nan, *performance(y[valid], nested_calls[&quot;Majority&quot;][valid]).values()])
+    for name, features in zip(LEARNED, [hist, emb]):
+        # A fold&#x27;s own validation patients never supply examples for choosing its cutoff.
+        inner = np.full(len(dev), np.nan)
+        with threadpool_limits(limits=4, user_api=&quot;blas&quot;):
+            for g in fold_ids[fold_ids != f]:
+                inner_valid = fold == g
+                inner[inner_valid] = predict_logistic(features, train &amp; ~inner_valid, inner_valid)
+            oof[name][valid] = predict_logistic(features, train, valid)
+        assert np.isfinite(inner[train]).all() and np.isnan(inner[valid]).all()
+        t = select_threshold(y[train], inner[train])
+        nested_calls[name][valid] = oof[name][valid] &gt;= t
+        outer_rows.append([f, name, t, *performance(y[valid], nested_calls[name][valid]).values()])
+assert all(np.isfinite(scores).all() for scores in oof.values())
+metrics = [&quot;TN&quot;, &quot;FP&quot;, &quot;FN&quot;, &quot;TP&quot;, &quot;Sensitivity&quot;, &quot;Specificity&quot;]
+by_fold = pd.DataFrame(outer_rows, columns=[&quot;Fold&quot;, &quot;Method&quot;, &quot;Cutoff&quot;, *metrics])
+def show_rates(table):
+    table = table.copy()
+    for col in [&quot;Sensitivity&quot;, &quot;Specificity&quot;]:
+        table[col + &quot; (%)&quot;] = (100 * table.pop(col)).round(2)
+    return table
+
+nested = pd.DataFrame({name: performance(y, nested_calls[name]) for name in METHODS}).T
+nested[metrics[:4]] = nested[metrics[:4]].astype(int)
+display(show_rates(nested))
+display(show_rates(by_fold.set_index([&quot;Fold&quot;, &quot;Method&quot;])))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>TN</th>
+      <th>FP</th>
+      <th>FN</th>
+      <th>TP</th>
+      <th>Sensitivity (%)</th>
+      <th>Specificity (%)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Majority</th>
+      <td>2265</td>
+      <td>8762</td>
+      <td>3577</td>
+      <td>8297</td>
+      <td>69.88</td>
+      <td>20.54</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>10122</td>
+      <td>905</td>
+      <td>2059</td>
+      <td>9815</td>
+      <td>82.66</td>
+      <td>91.79</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>9979</td>
+      <td>1048</td>
+      <td>622</td>
+      <td>11252</td>
+      <td>94.76</td>
+      <td>90.50</td>
+    </tr>
+  </tbody>
+</table></div>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th></th>
+      <th>Cutoff</th>
+      <th>TN</th>
+      <th>FP</th>
+      <th>FN</th>
+      <th>TP</th>
+      <th>Sensitivity (%)</th>
+      <th>Specificity (%)</th>
+    </tr>
+    <tr>
+      <th>Fold</th>
+      <th>Method</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="3" valign="top">1</th>
+      <th>Majority</th>
+      <td>NaN</td>
+      <td>0</td>
+      <td>2197</td>
+      <td>0</td>
+      <td>2159</td>
+      <td>100.00</td>
+      <td>0.00</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>0.38</td>
+      <td>2149</td>
+      <td>48</td>
+      <td>310</td>
+      <td>1849</td>
+      <td>85.64</td>
+      <td>97.82</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>0.32</td>
+      <td>2004</td>
+      <td>193</td>
+      <td>126</td>
+      <td>2033</td>
+      <td>94.16</td>
+      <td>91.22</td>
+    </tr>
+    <tr>
+      <th rowspan="3" valign="top">2</th>
+      <th>Majority</th>
+      <td>NaN</td>
+      <td>0</td>
+      <td>2198</td>
+      <td>0</td>
+      <td>1690</td>
+      <td>100.00</td>
+      <td>0.00</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>0.35</td>
+      <td>1720</td>
+      <td>478</td>
+      <td>198</td>
+      <td>1492</td>
+      <td>88.28</td>
+      <td>78.25</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>0.31</td>
+      <td>1881</td>
+      <td>317</td>
+      <td>48</td>
+      <td>1642</td>
+      <td>97.16</td>
+      <td>85.58</td>
+    </tr>
+    <tr>
+      <th rowspan="3" valign="top">3</th>
+      <th>Majority</th>
+      <td>NaN</td>
+      <td>0</td>
+      <td>2177</td>
+      <td>0</td>
+      <td>1724</td>
+      <td>100.00</td>
+      <td>0.00</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>0.36</td>
+      <td>2073</td>
+      <td>104</td>
+      <td>348</td>
+      <td>1376</td>
+      <td>79.81</td>
+      <td>95.22</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>0.34</td>
+      <td>2004</td>
+      <td>173</td>
+      <td>102</td>
+      <td>1622</td>
+      <td>94.08</td>
+      <td>92.05</td>
+    </tr>
+    <tr>
+      <th rowspan="3" valign="top">4</th>
+      <th>Majority</th>
+      <td>NaN</td>
+      <td>0</td>
+      <td>2190</td>
+      <td>0</td>
+      <td>2724</td>
+      <td>100.00</td>
+      <td>0.00</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>0.28</td>
+      <td>2046</td>
+      <td>144</td>
+      <td>693</td>
+      <td>2031</td>
+      <td>74.56</td>
+      <td>93.42</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>0.31</td>
+      <td>2015</td>
+      <td>175</td>
+      <td>176</td>
+      <td>2548</td>
+      <td>93.54</td>
+      <td>92.01</td>
+    </tr>
+    <tr>
+      <th rowspan="3" valign="top">5</th>
+      <th>Majority</th>
+      <td>NaN</td>
+      <td>2265</td>
+      <td>0</td>
+      <td>3577</td>
+      <td>0</td>
+      <td>0.00</td>
+      <td>100.00</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>0.34</td>
+      <td>2134</td>
+      <td>131</td>
+      <td>510</td>
+      <td>3067</td>
+      <td>85.74</td>
+      <td>94.22</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>0.29</td>
+      <td>2075</td>
+      <td>190</td>
+      <td>170</td>
+      <td>3407</td>
+      <td>95.25</td>
+      <td>91.61</td>
+    </tr>
+  </tbody>
+</table></div>
+<details><summary>Python · Cell 12</summary><pre><code># The number remains readable even in viewers that omit the inline bar.
+fold_sensitivity = 100 * by_fold.pivot(index=&quot;Fold&quot;, columns=&quot;Method&quot;, values=&quot;Sensitivity&quot;)[LEARNED]
+def rate_bar(value):
+    return f&#x27;&lt;meter min=&quot;0&quot; max=&quot;100&quot; value=&quot;{value:.4f}&quot;&gt;&lt;/meter&gt; {value:.2f}%&#x27;
+table = fold_sensitivity.map(rate_bar).to_html(escape=False)
+display(HTML(table))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Method</th>
+      <th>Color histogram</th>
+      <th>Frozen ResNet-18</th>
+    </tr>
+    <tr>
+      <th>Fold</th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>1</th>
+      <td><meter min="0" max="100" value="85.6415"></meter> 85.64%</td>
+      <td><meter min="0" max="100" value="94.1640"></meter> 94.16%</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td><meter min="0" max="100" value="88.2840"></meter> 88.28%</td>
+      <td><meter min="0" max="100" value="97.1598"></meter> 97.16%</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td><meter min="0" max="100" value="79.8144"></meter> 79.81%</td>
+      <td><meter min="0" max="100" value="94.0835"></meter> 94.08%</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td><meter min="0" max="100" value="74.5595"></meter> 74.56%</td>
+      <td><meter min="0" max="100" value="93.5389"></meter> 93.54%</td>
+    </tr>
+    <tr>
+      <th>5</th>
+      <td><meter min="0" max="100" value="85.7422"></meter> 85.74%</td>
+      <td><meter min="0" max="100" value="95.2474"></meter> 95.25%</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>ResNet sensitivity ranged from <strong>93.54% to 97.16%</strong>, compared with 74.56% to 88.28% for the histogram. Fold 2 was the specificity exception for both methods. ResNet achieved 85.58% and the histogram 78.25%. The majority class was parasitized in four training folds and uninfected in one. Each validation cell received its training fold’s constant prediction. Pooled sensitivity was 8,297 / 11,874 (69.88%) and pooled specificity was 2,265 / 11,027 (20.54%). These rates come from switching the constant class across folds. Within a fold the baseline gave every cell the same call.</p>
+<p><strong>Pooled confusion matrices.</strong> Each pair of rows covers the same 22,901 validation cells. These calls use thresholds chosen independently of each outer validation fold.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>True class</th>
+<th style="text-align: right;">Predicted uninfected</th>
+<th style="text-align: right;">Predicted parasitized</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Majority</td>
+<td>Uninfected</td>
+<td style="text-align: right;">2,265</td>
+<td style="text-align: right;">8,762</td>
+</tr>
+<tr>
+<td>Majority</td>
+<td>Parasitized</td>
+<td style="text-align: right;">3,577</td>
+<td style="text-align: right;">8,297</td>
+</tr>
+<tr>
+<td>Color histogram</td>
+<td>Uninfected</td>
+<td style="text-align: right;">10,122</td>
+<td style="text-align: right;">905</td>
+</tr>
+<tr>
+<td>Color histogram</td>
+<td>Parasitized</td>
+<td style="text-align: right;">2,059</td>
+<td style="text-align: right;">9,815</td>
+</tr>
+<tr>
+<td>Frozen ResNet-18</td>
+<td>Uninfected</td>
+<td style="text-align: right;">9,979</td>
+<td style="text-align: right;">1,048</td>
+</tr>
+<tr>
+<td>Frozen ResNet-18</td>
+<td>Parasitized</td>
+<td style="text-align: right;">622</td>
+<td style="text-align: right;">11,252</td>
+</tr>
+</tbody>
+</table>
+<p><a id="section-10"></a></p>
+<h2>10. Threshold tradeoff</h2>
+<p>For a <strong>single cutoff for future testing</strong>, pool the five outer out-of-fold scores for each learned method. Apply the same grid, 90% floor and tie rules. The tradeoff table compares fixed cutoffs with the floor-selected cutoff. The second table shows the confusion counts at each method’s single operating point. These scores helped choose that cutoff, so the nested comparison above is the more independent development check.</p>
+<details><summary>Python · Cell 13</summary><pre><code>thresholds = {name: select_threshold(y, oof[name]) for name in LEARNED}
+locked_calls = {&quot;Majority&quot;: oof[&quot;Majority&quot;].astype(bool)}
+locked_calls.update({name: oof[name] &gt;= thresholds[name] for name in LEARNED})
+trade_rows = []
+for name in LEARNED:
+    for t in sorted({.25, .50, .75, thresholds[name]}):
+        trade_rows.append({&quot;Method&quot;: name, &quot;Cutoff&quot;: t, &quot;Floor selection&quot;: t == thresholds[name],
+                          **performance(y, oof[name] &gt;= t)})
+display(show_rates(pd.DataFrame(trade_rows).set_index([&quot;Method&quot;, &quot;Cutoff&quot;])))
+fixed = pd.DataFrame({name: performance(y, calls) for name, calls in locked_calls.items()}).T
+fixed[metrics[:4]] = fixed[metrics[:4]].astype(int)
+display(show_rates(fixed))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th></th>
+      <th>Floor selection</th>
+      <th>TN</th>
+      <th>FP</th>
+      <th>FN</th>
+      <th>TP</th>
+      <th>Sensitivity (%)</th>
+      <th>Specificity (%)</th>
+    </tr>
+    <tr>
+      <th>Method</th>
+      <th>Cutoff</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="4" valign="top">Color histogram</th>
+      <th>0.25</th>
+      <td>False</td>
+      <td>7916</td>
+      <td>3111</td>
+      <td>1440</td>
+      <td>10434</td>
+      <td>87.87</td>
+      <td>71.79</td>
+    </tr>
+    <tr>
+      <th>0.34</th>
+      <td>True</td>
+      <td>10042</td>
+      <td>985</td>
+      <td>2095</td>
+      <td>9779</td>
+      <td>82.36</td>
+      <td>91.07</td>
+    </tr>
+    <tr>
+      <th>0.50</th>
+      <td>False</td>
+      <td>10809</td>
+      <td>218</td>
+      <td>2732</td>
+      <td>9142</td>
+      <td>76.99</td>
+      <td>98.02</td>
+    </tr>
+    <tr>
+      <th>0.75</th>
+      <td>False</td>
+      <td>10901</td>
+      <td>126</td>
+      <td>3655</td>
+      <td>8219</td>
+      <td>69.22</td>
+      <td>98.86</td>
+    </tr>
+    <tr>
+      <th rowspan="4" valign="top">Frozen ResNet-18</th>
+      <th>0.25</th>
+      <td>False</td>
+      <td>9748</td>
+      <td>1279</td>
+      <td>535</td>
+      <td>11339</td>
+      <td>95.49</td>
+      <td>88.40</td>
+    </tr>
+    <tr>
+      <th>0.30</th>
+      <td>True</td>
+      <td>9938</td>
+      <td>1089</td>
+      <td>598</td>
+      <td>11276</td>
+      <td>94.96</td>
+      <td>90.12</td>
+    </tr>
+    <tr>
+      <th>0.50</th>
+      <td>False</td>
+      <td>10347</td>
+      <td>680</td>
+      <td>909</td>
+      <td>10965</td>
+      <td>92.34</td>
+      <td>93.83</td>
+    </tr>
+    <tr>
+      <th>0.75</th>
+      <td>False</td>
+      <td>10658</td>
+      <td>369</td>
+      <td>1497</td>
+      <td>10377</td>
+      <td>87.39</td>
+      <td>96.65</td>
+    </tr>
+  </tbody>
+</table></div>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>TN</th>
+      <th>FP</th>
+      <th>FN</th>
+      <th>TP</th>
+      <th>Sensitivity (%)</th>
+      <th>Specificity (%)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Majority</th>
+      <td>2265</td>
+      <td>8762</td>
+      <td>3577</td>
+      <td>8297</td>
+      <td>69.88</td>
+      <td>20.54</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>10042</td>
+      <td>985</td>
+      <td>2095</td>
+      <td>9779</td>
+      <td>82.36</td>
+      <td>91.07</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>9938</td>
+      <td>1089</td>
+      <td>598</td>
+      <td>11276</td>
+      <td>94.96</td>
+      <td>90.12</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>For ResNet, lowering the cutoff from 0.50 to <strong>0.30</strong> caught 311 additional parasitized cells (909 misses fell to 598), while 409 more uninfected cells were flagged. A further reduction to 0.25 raised sensitivity to 95.49%, but specificity fell to 88.40%. The 0.30 cutoff gave the highest sensitivity on the grid while meeting the predeclared floor. The histogram’s corresponding cutoff was 0.34.</p>
+<p><a id="section-11"></a></p>
+<h2>11. Where errors concentrate</h2>
+<p>Use outer-fold calls with independently selected cutoffs. Rank patients by their number of missed parasitized cells and compare the five largest contributors’ share of misses with their share of positive cells. Patients may contribute very different numbers of crops. Mean patient sensitivity includes only patients with positive cells; mean specificity includes patients with uninfected cells. The second table repeats the concentration check for all errors, ranking by FN + FP. Only grouped counts and shares are shown.</p>
+<details><summary>Python · Cell 14</summary><pre><code>def patient_counts(calls):
+    pos = y == 1
+    return pd.DataFrame({&quot;TP&quot;: pos &amp; calls, &quot;FN&quot;: pos &amp; ~calls, &quot;FP&quot;: ~pos &amp; calls,
+                         &quot;TN&quot;: ~pos &amp; ~calls}).groupby(dev.patient).sum()
+
+patient_rows = []
+for name in METHODS:
+    p = patient_counts(nested_calls[name])
+    positive_cells = p.TP + p.FN
+    # Comparing the worst five patients&#x27; misses with their share of positives accounts for cell yield.
+    worst = p.nlargest(5, &quot;FN&quot;)
+    patient_rows.append({
+        &quot;Method&quot;: name, &quot;Patients with positive cells&quot;: int((positive_cells &gt; 0).sum()),
+        &quot;Patients with misses&quot;: int((p.FN &gt; 0).sum()), &quot;Total misses&quot;: p.FN.sum(),
+        &quot;Misses in top five&quot;: worst.FN.sum(),
+        &quot;Top five share of misses (%)&quot;: round(100 * worst.FN.sum() / p.FN.sum(), 1) if p.FN.sum() else np.nan,
+        &quot;Top five share of positives (%)&quot;: round(100 * (worst.TP + worst.FN).sum() / positive_cells.sum(), 1),
+        &quot;Patient-mean sensitivity (%)&quot;: round(100 * (p.TP / positive_cells).mean(), 2),
+        &quot;Patient-mean specificity (%)&quot;: round(100 * (p.TN / (p.TN + p.FP)).mean(), 2),
+    })
+patient_summary = pd.DataFrame(patient_rows).set_index(&quot;Method&quot;)
+display(patient_summary)
+
+# Resample whole patients together for a paired descriptive uncertainty interval.
+a = patient_counts(nested_calls[LEARNED[0]])
+b = patient_counts(nested_calls[LEARNED[1]]).reindex(a.index)
+rng = np.random.default_rng(SEED)
+draws = rng.integers(0, len(a), size=(2000, len(a)))
+denom = (a.TP + a.FN).to_numpy()[draws].sum(axis=1)
+gains = (b.TP - a.TP).to_numpy()[draws].sum(axis=1) / denom
+low, high = np.quantile(gains, [.025, .975])
+
+error_rows = []
+for name in LEARNED:
+    p = patient_counts(nested_calls[name])
+    mistakes = p.FN + p.FP
+    top = mistakes.nlargest(5).index
+    error_rows.append([name, int(mistakes.sum()), int(mistakes.loc[top].sum()),
+                       round(100 * mistakes.loc[top].sum() / mistakes.sum(), 1),
+                       round(100 * p.loc[top].sum().sum() / len(dev), 1)])
+display(pd.DataFrame(error_rows, columns=[&quot;Method&quot;, &quot;All errors&quot;, &quot;Errors in top five&quot;,
+                                          &quot;Share of errors (%)&quot;, &quot;Share of all cells (%)&quot;]).set_index(&quot;Method&quot;))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Patients with positive cells</th>
+      <th>Patients with misses</th>
+      <th>Total misses</th>
+      <th>Misses in top five</th>
+      <th>Top five share of misses (%)</th>
+      <th>Top five share of positives (%)</th>
+      <th>Patient-mean sensitivity (%)</th>
+      <th>Patient-mean specificity (%)</th>
+    </tr>
+    <tr>
+      <th>Method</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Majority</th>
+      <td>120</td>
+      <td>24</td>
+      <td>3577</td>
+      <td>2381</td>
+      <td>66.6</td>
+      <td>20.1</td>
+      <td>80.00</td>
+      <td>20.00</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>120</td>
+      <td>110</td>
+      <td>2059</td>
+      <td>789</td>
+      <td>38.3</td>
+      <td>22.6</td>
+      <td>76.36</td>
+      <td>91.99</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>120</td>
+      <td>88</td>
+      <td>622</td>
+      <td>214</td>
+      <td>34.4</td>
+      <td>21.3</td>
+      <td>93.24</td>
+      <td>90.45</td>
+    </tr>
+  </tbody>
+</table></div>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>All errors</th>
+      <th>Errors in top five</th>
+      <th>Share of errors (%)</th>
+      <th>Share of all cells (%)</th>
+    </tr>
+    <tr>
+      <th>Method</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Color histogram</th>
+      <td>2964</td>
+      <td>822</td>
+      <td>27.7</td>
+      <td>11.5</td>
+    </tr>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>1670</td>
+      <td>278</td>
+      <td>16.6</td>
+      <td>11.3</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>Five patients accounted for <strong>214 of ResNet’s 622 misses (34.4%)</strong>, although they supplied 21.3% of the positive cells. Misses occurred in 88 of the 120 patients with parasitized cells. Giving each positive-contributing patient equal weight put ResNet sensitivity at 93.24%, compared with the pooled cell sensitivity of 94.76%.</p>
+<p>Counting false positives and false negatives together, the five patients with the most ResNet errors contributed 16.6% of errors and 11.3% of cells. These counts show how errors are distributed. Their cause remains unknown.</p>
+<p><a id="section-12"></a></p>
+<h2>12. Development decision</h2>
+<p><strong>Locked recipe.</strong> Use the fixed ImageNet-1K V1 ResNet-18 backbone, whole-crop padding, the stored ImageNet normalization and the 512 pooled features. For the later final test, fit a standard scaler and L2 logistic classifier (C = 1) on all 160 development patients and use <strong>positive-class score ≥ 0.30</strong>. This choice was recorded before the final fit.</p>
+<p>The extra representation earned its use. Independent outer-fold thresholding gave a <strong>12.10 percentage-point</strong> sensitivity gain over the simpler learned model, with gains in all five folds. The paired patient bootstrap interval was 8.55 to 16.36 points. Specificity was 1.30 points lower in the pooled comparison. Report the observed sensitivity, specificity and missed-cell count on the final test even if the specificity floor does not transfer.</p>
+<p>The 1,397 original course folder labels that disagreed with NLM remain excluded as labels. The official mappings preserve patient separation. Physical slide separation cannot be checked independently. Images come from a single collection. The outcome is a <strong>segmented cell label</strong>. Patient diagnosis, whole-slide screening, clinical prevalence and performance at another site remain outside this evaluation.</p>
+<p>The paired 95% interval below resamples the 160 development patients together across both methods (2,000 draws, seed 42). It describes variation across patients in the observed out-of-fold calls, conditional on these fits and cutoffs.</p>
+<details><summary>Python · Cell 15</summary><pre><code>sens = by_fold.pivot(index=&quot;Fold&quot;, columns=&quot;Method&quot;, values=&quot;Sensitivity&quot;)
+wins = int((sens[LEARNED[1]] &gt; sens[LEARNED[0]]).sum())
+gain = nested.loc[LEARNED[1], &quot;Sensitivity&quot;] - nested.loc[LEARNED[0], &quot;Sensitivity&quot;]
+chosen = LEARNED[1] if gain &gt;= MIN_GAIN and wins &gt;= MIN_FOLDS else LEARNED[0]
+cutoff = thresholds[chosen]
+assert fixed.loc[chosen, &quot;Specificity&quot;] &gt;= FLOOR
+display(pd.Series({&quot;Chosen model&quot;: chosen, &quot;Positive if score at least&quot;: f&quot;{cutoff:.2f}&quot;,
+                   &quot;Nested sensitivity gain, ResNet minus histogram (points)&quot;: f&quot;{100 * gain:.2f}&quot;,
+                   &quot;Paired patient bootstrap 95% interval (points)&quot;: f&quot;{100 * low:.2f} to {100 * high:.2f}&quot;,
+                   &quot;Folds with higher ResNet sensitivity&quot;: f&quot;{wins} / 5&quot;,
+                   &quot;Development cells with predictions&quot;: str(len(dev)),
+                   &quot;Holdout cells scored during development&quot;: &quot;0&quot;}, name=&quot;Development decision&quot;).to_frame())</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Development decision</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Chosen model</th>
+      <td>Frozen ResNet-18</td>
+    </tr>
+    <tr>
+      <th>Positive if score at least</th>
+      <td>0.30</td>
+    </tr>
+    <tr>
+      <th>Nested sensitivity gain, ResNet minus histogram (points)</th>
+      <td>12.10</td>
+    </tr>
+    <tr>
+      <th>Paired patient bootstrap 95% interval (points)</th>
+      <td>8.55 to 16.36</td>
+    </tr>
+    <tr>
+      <th>Folds with higher ResNet sensitivity</th>
+      <td>5 / 5</td>
+    </tr>
+    <tr>
+      <th>Development cells with predictions</th>
+      <td>22901</td>
+    </tr>
+    <tr>
+      <th>Holdout cells scored during development</th>
+      <td>0</td>
+    </tr>
+  </tbody>
+</table></div>
+<p><a id="section-13"></a></p>
+<h2>13. Final test lock</h2>
+<p><strong>Primary method.</strong> Frozen Torchvision ResNet-18 (Torch 2.15.0, Torchvision 0.29.2), ImageNet-1K V1 weights, SHA-256 <code>f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec</code>. Convert each crop to RGB, fit it inside 224 × 224 pixels with bilinear resizing and black padding, and scale channels to [0, 1]. Normalize by ImageNet means (0.485, 0.456, 0.406) and standard deviations (0.229, 0.224, 0.225). Use the 512 pooled features in evaluation mode with the original classifier removed. No augmentation.</p>
+<p><strong>Comparator and cutoffs.</strong> The comparator uses the 48 original-crop histogram features from section 8. For each method fit a separate standard scaler and L2 logistic regression on all 22,901 development cells. Use scikit-learn 1.9.1, C = 1, L-BFGS, tolerance 0.00001, at most 1,500 iterations, an intercept, equal cell weights and seed 42. Both methods selected their cutoffs on pooled development scores in section 10. NLM parasitized = 1 and uninfected = 0. Call a cell positive if the <strong>unrounded</strong> probability for class 1 is <strong>≥ 0.30 for ResNet</strong> or <strong>≥ 0.34 for the histogram</strong>.</p>
+<p><strong>Membership.</strong> Before scoring, verify four SHA-256 digests against the audited split. Each hashes unique crop basenames or mapped patient keys in sorted order, UTF-8 encoded and separated by a single newline with no trailing newline. The report records only the digests.</p>
+<p><strong>Evaluation plan.</strong> Make one prediction per model per holdout cell. Report the two confusion matrices, pooled cell sensitivity and specificity, their denominators and whether ResNet achieves the educational 90% specificity target at its locked cutoff. For each rate, draw 40 whole patients with replacement 10,000 times (NumPy PCG64, seed 42). Each sampled patient contributes all their cells every time they are drawn. Use identical draws for both methods and the 2.5th and 97.5th percentiles of pooled cell rates. Omit draws with zero denominator for the affected rate and report the number retained. Count positive-contributing patients with a miss and compare the five largest contributors’ share of misses with their share of positive cells. Keep model settings, thresholds and membership fixed throughout.</p>
+<details><summary>Python · Cell 16</summary><pre><code># Compare sorted membership independently of row order. Each digest covers one set.
+def membership_sha(values):
+    return hashlib.sha256(&quot;\n&quot;.join(sorted(set(values))).encode(&quot;utf-8&quot;)).hexdigest()
+
+expected_membership = {&#x27;Development&#x27;: {&#x27;cells&#x27;: 22901,
+                 &#x27;patients&#x27;: 160,
+                 &#x27;cell_sha&#x27;: &#x27;b0a11748a1a6bf3075709f90694d6e0e2fd23bb9a8bb051111f8ea36a558314a&#x27;,
+                 &#x27;patient_sha&#x27;: &#x27;046fe15a269047e684b2e718ca19d2b10348f3567f0152a77aafe1c271da5864&#x27;},
+ &#x27;Holdout&#x27;: {&#x27;cells&#x27;: 4657,
+             &#x27;patients&#x27;: 40,
+             &#x27;cell_sha&#x27;: &#x27;e91abca6b067654ce04f73bb161146e5a443169dcefa457ba70dd0a9f9c04ca4&#x27;,
+             &#x27;patient_sha&#x27;: &#x27;3d274217abd7491c5a2a4eab4bbd5c19613d7945a3017b186ccb7fe22eab3f7d&#x27;}}
+lock_rows = []
+for side, expected in expected_membership.items():
+    members = cells.loc[cells.partition == side]
+    cell_sha = membership_sha(members.name)
+    patient_sha = membership_sha(members.patient)
+    assert len(members) == members.name.nunique() == expected[&quot;cells&quot;]
+    assert members.patient.nunique() == expected[&quot;patients&quot;]
+    assert cell_sha == expected[&quot;cell_sha&quot;] and patient_sha == expected[&quot;patient_sha&quot;]
+    lock_rows.extend([(side, &quot;Cells&quot;, len(members), cell_sha),
+                      (side, &quot;Mapped patients&quot;, members.patient.nunique(), patient_sha)])
+assert crossing.eq(0).all()
+assert chosen == &quot;Frozen ResNet-18&quot;
+final_cutoffs = {&quot;Frozen ResNet-18&quot;: 0.30, &quot;Color histogram&quot;: 0.34}
+assert all(thresholds[method] == value for method, value in final_cutoffs.items())
+assert version(&quot;torch&quot;) == &quot;2.15.0&quot; and version(&quot;torchvision&quot;) == &quot;0.29.2&quot;
+assert version(&quot;scikit-learn&quot;) == &quot;1.9.1&quot; and version(&quot;Pillow&quot;) == &quot;13.0.0&quot;
+BOOTSTRAP_SEED = 42
+N_BOOTSTRAP = 10000
+with pd.option_context(&quot;display.max_colwidth&quot;, None):
+    display(pd.DataFrame(lock_rows, columns=[&quot;Partition&quot;, &quot;Members&quot;, &quot;Count&quot;, &quot;SHA-256&quot;]).set_index([&quot;Partition&quot;, &quot;Members&quot;]))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th></th>
+      <th>Count</th>
+      <th>SHA-256</th>
+    </tr>
+    <tr>
+      <th>Partition</th>
+      <th>Members</th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="2" valign="top">Development</th>
+      <th>Cells</th>
+      <td>22901</td>
+      <td>b0a11748a1a6bf3075709f90694d6e0e2fd23bb9a8bb051111f8ea36a558314a</td>
+    </tr>
+    <tr>
+      <th>Mapped patients</th>
+      <td>160</td>
+      <td>046fe15a269047e684b2e718ca19d2b10348f3567f0152a77aafe1c271da5864</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Holdout</th>
+      <th>Cells</th>
+      <td>4657</td>
+      <td>e91abca6b067654ce04f73bb161146e5a443169dcefa457ba70dd0a9f9c04ca4</td>
+    </tr>
+    <tr>
+      <th>Mapped patients</th>
+      <td>40</td>
+      <td>3d274217abd7491c5a2a4eab4bbd5c19613d7945a3017b186ccb7fe22eab3f7d</td>
+    </tr>
+  </tbody>
+</table></div>
+<p><a id="section-14"></a></p>
+<h2>14. Performance on the fixed holdout</h2>
+<p>These are the saved predictions summarized in the original, single locked evaluation. This review copy reproduces development using official NLM files and preserves the original final outputs. Read each row across. In the uninfected row, a parasitized call is a false positive. In the parasitized row, an uninfected call is a false negative. Both methods classify exactly the same 4,657 cells from 40 held-out patients.</p>
+<details><summary>Python · Cell 17</summary><pre><code># Both scalers and heads see all development cells and finish fitting before holdout extraction.
+with threadpool_limits(limits=4, user_api=&quot;blas&quot;):
+    heads = {&quot;Frozen ResNet-18&quot;: fit_logistic(emb, y),
+             &quot;Color histogram&quot;: fit_logistic(hist, y)}
+
+test = cells.loc[cells.partition == &quot;Holdout&quot;].sort_values(&quot;name&quot;).reset_index(drop=True)
+test_hist, test_emb = extract_features(test[[&quot;name&quot;, &quot;folder_label&quot;, &quot;supplied&quot;]])
+calls = {}
+with threadpool_limits(limits=4, user_api=&quot;blas&quot;):
+    for method, x in [(&quot;Frozen ResNet-18&quot;, test_emb), (&quot;Color histogram&quot;, test_hist)]:
+        scores = heads[method].predict_proba(x)[:, 1]
+        assert scores.shape == (4657,) and np.isfinite(scores).all()
+        # The displayed precision plays no part in calling a cell positive.
+        calls[method] = scores &gt;= final_cutoffs[method]
+
+truth = test.nlm_label.eq(&quot;parasitized&quot;).to_numpy(dtype=int)
+positive = truth == 1
+assert positive.sum() == 1905 and (~positive).sum() == 2752
+holdout_counts = pd.DataFrame({name: counts(truth, call) for name, call in calls.items()}).T
+assert holdout_counts.sum(axis=1).eq(len(test)).all()
+matrix_rows = []
+for method, row in holdout_counts.iterrows():
+    matrix_rows.extend([(method, &quot;Uninfected&quot;, row.TN, row.FP, row.TN + row.FP),
+                        (method, &quot;Parasitized&quot;, row.FN, row.TP, row.FN + row.TP)])
+matrix = pd.DataFrame(matrix_rows, columns=[&quot;Method&quot;, &quot;NLM label&quot;, &quot;Called uninfected&quot;,
+                                           &quot;Called parasitized&quot;, &quot;Cells&quot;]).set_index([&quot;Method&quot;, &quot;NLM label&quot;])
+display(matrix)</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th></th>
+      <th>Called uninfected</th>
+      <th>Called parasitized</th>
+      <th>Cells</th>
+    </tr>
+    <tr>
+      <th>Method</th>
+      <th>NLM label</th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="2" valign="top">Frozen ResNet-18</th>
+      <th>Uninfected</th>
+      <td>2448</td>
+      <td>304</td>
+      <td>2752</td>
+    </tr>
+    <tr>
+      <th>Parasitized</th>
+      <td>86</td>
+      <td>1819</td>
+      <td>1905</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Color histogram</th>
+      <th>Uninfected</th>
+      <td>2570</td>
+      <td>182</td>
+      <td>2752</td>
+    </tr>
+    <tr>
+      <th>Parasitized</th>
+      <td>257</td>
+      <td>1648</td>
+      <td>1905</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>ResNet missed <strong>86 / 1,905</strong> parasitized cells (4.51%) and flagged <strong>304 / 2,752</strong> uninfected cells (11.05%). The histogram missed <strong>257 / 1,905</strong> (13.49%) and flagged <strong>182 / 2,752</strong> (6.61%). ResNet gained 8.98 percentage points in sensitivity and gave up 4.43 points in specificity, calculated from the unrounded rates. The histogram met the 90% specificity target on this holdout. ResNet fell short at the cutoff selected in development.</p>
+<p><a id="section-15"></a></p>
+<h2>15. Uncertainty and concentration of misses</h2>
+<p>The intervals allow cells from the same patient to have correlated errors. Each estimate still weights cells equally. The intervals describe variation across mapped patients in this collection, conditional on the fitted model and cutoff. They exclude training variability and differences between collection sites.</p>
+<details><summary>Python · Cell 18</summary><pre><code>patients = test.patient
+n_patients = patients.nunique()
+assert n_patients == 40
+# Sample the same patient indices for both methods, preserving within-patient dependence.
+rng = np.random.default_rng(BOOTSTRAP_SEED)
+resampled = rng.integers(n_patients, size=(N_BOOTSTRAP, n_patients))
+rate_rows, miss_rows = [], []
+for method, call in calls.items():
+    grouped = pd.DataFrame({&quot;TP&quot;: positive &amp; call, &quot;FN&quot;: positive &amp; ~call,
+                            &quot;TN&quot;: ~positive &amp; ~call, &quot;FP&quot;: ~positive &amp; call}).groupby(patients, sort=True).sum()
+    assert grouped.sum().equals(holdout_counts.loc[method, grouped.columns].astype(&quot;int64&quot;))
+    pos = grouped.TP + grouped.FN
+    neg = grouped.TN + grouped.FP
+    for metric, numerator, denominator in [(&quot;Sensitivity&quot;, grouped.TP, pos), (&quot;Specificity&quot;, grouped.TN, neg)]:
+        total = denominator.to_numpy()[resampled].sum(axis=1)
+        valid_draws = total &gt; 0
+        rates = numerator.to_numpy()[resampled].sum(axis=1)[valid_draws] / total[valid_draws]
+        lo, hi = np.quantile(rates, [.025, .975])
+        rate_rows.append((method, metric, int(numerator.sum()), int(denominator.sum()),
+                          100 * numerator.sum() / denominator.sum(), 100 * lo, 100 * hi, int(valid_draws.sum())))
+    # Stable patient order breaks ties at the fifth rank without disclosing an identifier.
+    top = grouped.nlargest(5, &quot;FN&quot;)
+    miss_rows.append((method, int((pos &gt; 0).sum()), int((grouped.FN &gt; 0).sum()), int(grouped.FN.sum()),
+                      int(top.FN.sum()), int((top.TP + top.FN).sum()), int(pos.sum())))
+intervals = pd.DataFrame(rate_rows, columns=[&quot;Method&quot;, &quot;Metric&quot;, &quot;Correct&quot;, &quot;Denominator&quot;, &quot;Estimate (%)&quot;,
+                                             &quot;95% low (%)&quot;, &quot;95% high (%)&quot;, &quot;Valid draws&quot;]).set_index([&quot;Method&quot;, &quot;Metric&quot;])
+display(intervals.round(2))
+misses = pd.DataFrame(miss_rows, columns=[&quot;Method&quot;, &quot;Patients with positive cells&quot;, &quot;Patients with misses&quot;,
+                                          &quot;Missed cells&quot;, &quot;Top five misses&quot;, &quot;Top five positive cells&quot;,
+                                          &quot;All positive cells&quot;]).set_index(&quot;Method&quot;)
+display(misses)</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th></th>
+      <th>Correct</th>
+      <th>Denominator</th>
+      <th>Estimate (%)</th>
+      <th>95% low (%)</th>
+      <th>95% high (%)</th>
+      <th>Valid draws</th>
+    </tr>
+    <tr>
+      <th>Method</th>
+      <th>Metric</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="2" valign="top">Frozen ResNet-18</th>
+      <th>Sensitivity</th>
+      <td>1819</td>
+      <td>1905</td>
+      <td>95.49</td>
+      <td>93.76</td>
+      <td>96.97</td>
+      <td>10000</td>
+    </tr>
+    <tr>
+      <th>Specificity</th>
+      <td>2448</td>
+      <td>2752</td>
+      <td>88.95</td>
+      <td>85.38</td>
+      <td>92.06</td>
+      <td>10000</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Color histogram</th>
+      <th>Sensitivity</th>
+      <td>1648</td>
+      <td>1905</td>
+      <td>86.51</td>
+      <td>83.33</td>
+      <td>89.04</td>
+      <td>10000</td>
+    </tr>
+    <tr>
+      <th>Specificity</th>
+      <td>2570</td>
+      <td>2752</td>
+      <td>93.39</td>
+      <td>88.62</td>
+      <td>97.05</td>
+      <td>10000</td>
+    </tr>
+  </tbody>
+</table></div>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Patients with positive cells</th>
+      <th>Patients with misses</th>
+      <th>Missed cells</th>
+      <th>Top five misses</th>
+      <th>Top five positive cells</th>
+      <th>All positive cells</th>
+    </tr>
+    <tr>
+      <th>Method</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Frozen ResNet-18</th>
+      <td>30</td>
+      <td>17</td>
+      <td>86</td>
+      <td>60</td>
+      <td>1031</td>
+      <td>1905</td>
+    </tr>
+    <tr>
+      <th>Color histogram</th>
+      <td>30</td>
+      <td>26</td>
+      <td>257</td>
+      <td>161</td>
+      <td>1232</td>
+      <td>1905</td>
+    </tr>
+  </tbody>
+</table></div>
+<h4>Observations</h4>
+<p>ResNet missed at least one parasitized cell in <strong>17 of the 30</strong> patients who contributed positive cells. The five patients with the most misses accounted for <strong>60 / 86 misses (69.8%)</strong> and <strong>1,031 / 1,905 positive cells (54.1%)</strong>. Their higher cell counts explain part of the concentration. The other 12 patients with misses contributed 26 between them.</p>
+<p>All 10,000 draws contributed to each interval. The ResNet specificity interval spans 90%, reflecting uncertainty across patients. The observed holdout specificity was 88.95%, so the point estimate missed the prespecified target.</p>
+<p><a id="section-16"></a></p>
+<h2>16. Recommendation and limits</h2>
+<p><strong>Keep the locked ResNet result as the reference for this educational study.</strong> It found more parasitized cells than the histogram across all five development folds and in the final test. The additional false positives matter if a positive call leads to more work. An application requiring at least 90% specificity would need further evidence. Keep the 0.30 cutoff fixed for any independent replication.</p>
+<p>All 1,397 disagreements between course-folder labels and NLM were resolved in favor of the publisher’s cell labels. No mapped patient or inferred parent image crossed the split. The collection provides no independent physical slide IDs, so slide separation cannot be verified. All images come from one collection of presegmented cells. These results do not establish patient-level diagnostic accuracy, performance on whole smears or transfer to another collection.</p>
+<p><a id="section-17"></a></p>
+<h2>17. Run details</h2>
+<p>The original scoring run used the versions below and the official weight file. The public-input check used the same analysis environment through the final test lock. It reproduced the development results and membership digests. The final confusion matrices and patient bootstrap outputs come directly from the original run. The offline report renders the saved tables without data access. <a href="https://download.pytorch.org/models/resnet18-f37072fd.pth">Official checkpoint</a></p>
+<details><summary>Python · Cell 19</summary><pre><code>details = {&quot;Python&quot;: sys.version.split()[0], &quot;Device&quot;: str(device), &quot;Split, folds, model and bootstrap seed&quot;: str(SEED),
+           &quot;Pretrained enum&quot;: str(weights), &quot;Weight SHA-256&quot;: weight_sha}
+for package in [&quot;numpy&quot;, &quot;pandas&quot;, &quot;Pillow&quot;, &quot;matplotlib&quot;, &quot;torch&quot;, &quot;torchvision&quot;, &quot;scikit-learn&quot;, &quot;scipy&quot;, &quot;threadpoolctl&quot;, &quot;ipykernel&quot;]:
+    details[package] = version(package)
+display(pd.Series(details, name=&quot;Run setting&quot;).to_frame())</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Run setting</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Python</th>
+      <td>3.14.3</td>
+    </tr>
+    <tr>
+      <th>Device</th>
+      <td>mps</td>
+    </tr>
+    <tr>
+      <th>Split, folds, model and bootstrap seed</th>
+      <td>42</td>
+    </tr>
+    <tr>
+      <th>Pretrained enum</th>
+      <td>ResNet18_Weights.IMAGENET1K_V1</td>
+    </tr>
+    <tr>
+      <th>Weight SHA-256</th>
+      <td>f37072fd47e89c5e827621c5baffa7500819f7896bbace...</td>
+    </tr>
+    <tr>
+      <th>numpy</th>
+      <td>2.5.5</td>
+    </tr>
+    <tr>
+      <th>pandas</th>
+      <td>3.1.2</td>
+    </tr>
+    <tr>
+      <th>Pillow</th>
+      <td>13.0.0</td>
+    </tr>
+    <tr>
+      <th>matplotlib</th>
+      <td>3.11.2</td>
+    </tr>
+    <tr>
+      <th>torch</th>
+      <td>2.15.0</td>
+    </tr>
+    <tr>
+      <th>torchvision</th>
+      <td>0.29.2</td>
+    </tr>
+    <tr>
+      <th>scikit-learn</th>
+      <td>1.9.1</td>
+    </tr>
+    <tr>
+      <th>scipy</th>
+      <td>1.18.1</td>
+    </tr>
+    <tr>
+      <th>threadpoolctl</th>
+      <td>3.8.0</td>
+    </tr>
+    <tr>
+      <th>ipykernel</th>
+      <td>7.4.0</td>
+    </tr>
+  </tbody>
+</table></div></main></body></html>

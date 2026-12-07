@@ -1,0 +1,7 @@
+# Only these five reviewed files belong in the portfolio.
+*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/03_malaria_blood_smear_image_classification.ipynb
+!/03_malaria_blood_smear_image_classification.html

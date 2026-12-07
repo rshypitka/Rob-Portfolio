@@ -1,0 +1,7 @@
+# Only the five reviewed project files belong in the portfolio.
+*
+!.gitignore
+!README.md
+!requirements.txt
+!02_used_car_auction_price_prediction.ipynb
+!02_used_car_auction_price_prediction.html

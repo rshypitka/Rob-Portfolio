@@ -1,6 +1,7 @@
 # Rob Shypitka - Data Science & AI Portfolio
 
-Projects completed as part of the **MIT Applied AI & Data Science Program** (2026).
+Course projects from the **MIT Applied AI & Data Science Program** (2026)
+and independent portfolio studies.
 Each project follows the full lifecycle from business problem framing and exploratory
 data analysis through modeling, evaluation, and executive-ready recommendations.
 
@@ -50,6 +51,15 @@ sensitivity checks show why the simpler rules are more useful for deciding
 which marketing messages to test.
 
 `Python` `pandas` `scikit-learn` `matplotlib` `seaborn`
+
+---
+
+## Independent portfolio studies
+
+[Used Car Auction Price Prediction](./Used-Car-Auction-Price-Prediction/) compares
+ridge regression with a comparable-car median for French government auctions.
+On later sales, ridge cut mean absolute error by 19.7%. Its review rule flagged
+14.9% of lots and missed 86 of 218 errors of at least €5,000.
 
 ---
 

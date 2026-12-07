@@ -1,0 +1,317 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Global E-Commerce Fraud Prevention | Portfolio Review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f9;color:#162932;font:16px/1.6 system-ui,sans-serif}
+main{max-width:1160px;margin:auto;padding:32px clamp(16px,4vw,40px) 64px}
+h1,h2{line-height:1.2}h1{border-top:5px solid #17675e;padding-top:.5em;font-size:clamp(2rem,5vw,3.1rem)}
+h2{margin-top:1.8em;border-top:1px solid #cdd8df;padding-top:.65em}p{max-width:85ch;overflow-wrap:anywhere}
+.summary,details,.table-wrap{margin:1rem 0;border:1px solid #d8e1e5;border-radius:8px;background:white}
+.summary{padding:12px 18px;background:#eaf4f2}.summary h2{border:0;margin:0}
+summary{color:#075e55;cursor:pointer;font-weight:650;padding:.6em .9em}
+pre,.table-wrap{overflow:auto}pre{margin:0;padding:1em;background:#eef3f5}
+table{width:100%;border-collapse:collapse;font-size:.87rem}td,th{padding:.45em .65em;border-bottom:1px solid #e0e7ea;text-align:left}
+th{background:#edf4f4}td{font-variant-numeric:tabular-nums}
+</style><main><h1>Global E-Commerce Fraud Prevention</h1>
+<p>Independent portfolio study · Synthetic review operations</p>
+<section class="summary"><h2>Executive Summary</h2>
+<p><strong>Keep rules as the deadline-first default under the simulated staffing schedule.</strong> At the shared 5% cap, logistic reached four more confirmed cases before deadline (118 versus 114) and held 1,006 fewer cleared orders. It also had 154 more expired holds (919 versus 765), or 18.54% of its holds versus 12.85% for rules. The December 1 week contributed a ten-case advantage for logistic. Across the remaining weeks, rules reached six more.</p>
+<p><strong>What drove the tradeoff.</strong> Both policies could hold up to 5,970 of 119,400 arrivals. Rules used 5,953 holds and logistic used 4,957. The two policies reached 118 cases that only one of them caught: 57 by rules only and 61 by logistic only. Both reached 57 cases and neither reached 986. Rules surfaced $73,917.90 in disputed exposure, compared with $61,897.46 for logistic. These are disputed amounts attached to confirmed cases reviewed before deadline. The study did not measure recoveries or losses prevented.</p>
+<p><strong>Recommendation.</strong> Retain rules when fewer holds expiring before fulfillment is the priority. Logistic merits another locked test if reducing cleared-order holds is a material business priority. Set an acceptable expiry limit and compare both policies at comparable actual workloads on a separate synthetic period or scenario before changing the default.</p>
+<p><strong>Limitations.</strong> The orders, fraud labels, staffing schedule and deadlines are synthetic. The results provide no evidence about Apple or any other real retailer. The final test covers one simulated year-end period, and the policies used different shares of the same cap. The recovered logistic pipeline reproduced the saved validation aggregates. Original per-order scores were unavailable for comparison.</p></section>
+<h2>1. Business decision and study design</h2>
+<p>Which checkout orders should a fixed-size analyst team review before fulfillment? Missing confirmed payment fraud leaves potentially costly cases unreviewed. Holding cleared orders creates customer friction. A hold expiring before review uses the admission budget without a timely review.</p>
+<p>The simulation generated 500,000 accepted electronics orders across six fictional markets. January–April supplied development, July–August supplied validation, and November–December was the sealed final test. The May–June and September–October periods supplied history or label follow-up. The final logistic fit used 135,488 eligible development orders. The two tested policies were a fixed checkout rules score and regularized logistic regression on checkout-time signals. An earlier XGBoost challenger failed the adoption rule and was excluded from the final test.</p>
+<p>Both final policies used the same locked 5% admission cap, one pooled review-start slot every 15 minutes, ten-minute handling, and year-end deadlines of 60 minutes for pickup and 120 for shipping. Confirmed fraud uses the original 60-day age gate and terminal resolution visible before May 1, 2026 at 00:00 UTC. Refunds and fulfillment abuse are separate outcomes. All 119,400 orders had an eligible final label.</p>
+<p>This notebook reproduces the five reported tables from the saved aggregate snapshot. Model training and the queue simulation are outside its scope. The local closeout joined the saved Phase 5 decisions and outcomes by order key and used frozen acceptance timestamps only to assign UTC weeks. No model, queue, or generator is executed here.</p>
+<details><summary>Python · Cell 1</summary><pre><code>import json
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import display
+
+# The portable input contains cohort totals and paired counts only.
+snapshot = json.loads(Path(&quot;holdout_aggregates.json&quot;).read_text())
+workload = pd.DataFrame(snapshot[&quot;workload&quot;]).set_index(&quot;Policy&quot;)
+labels = snapshot[&quot;label_counts&quot;]
+assert workload.Arrivals.eq(sum(labels.values())).all()
+assert workload[&quot;Allowed holds&quot;].eq(workload.Arrivals * snapshot[&quot;cap_percent&quot;] // 100).all()
+assert workload[&quot;Holds&quot;].eq(workload[&quot;Timely reviews&quot;] + workload[&quot;Expired holds&quot;]).all()</code></pre></details>
+<h2>2. Workload and results at the shared 5% cap</h2>
+<p>Actual holds are orders admitted by the locked policy. Timely reviews are reviews completed by the checkout deadline. Recall divides confirmed cases reached by all confirmed cases. Precision divides confirmed cases reached by timely reviews with known labels. Expiry is measured among admitted orders. Unresolved outcomes are tracked apart from cleared orders.</p>
+<details><summary>Python · Cell 2</summary><pre><code>display(workload[[&quot;Arrivals&quot;, &quot;Allowed holds&quot;, &quot;Holds&quot;, &quot;Actual hold rate (%)&quot;,
+                  &quot;Timely reviews&quot;, &quot;Expired holds&quot;, &quot;Expiry (% of holds)&quot;, &quot;Cleared holds&quot;,
+                  &quot;Unresolved held&quot;, &quot;Unresolved reviewed&quot;]].T)
+display(workload[[&quot;Holdout confirmed fraud&quot;, &quot;Fraud reached&quot;, &quot;Fraud missed&quot;, &quot;Recall (%)&quot;,
+                  &quot;Reviews with known labels&quot;, &quot;Known-label precision (%)&quot;,
+                  &quot;Exposure surfaced ($)&quot;]].T)</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Policy</th>
+      <th>Rules</th>
+      <th>Logistic</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Arrivals</th>
+      <td>119400.00</td>
+      <td>119400.00</td>
+    </tr>
+    <tr>
+      <th>Allowed holds</th>
+      <td>5970.00</td>
+      <td>5970.00</td>
+    </tr>
+    <tr>
+      <th>Holds</th>
+      <td>5953.00</td>
+      <td>4957.00</td>
+    </tr>
+    <tr>
+      <th>Actual hold rate (%)</th>
+      <td>4.99</td>
+      <td>4.15</td>
+    </tr>
+    <tr>
+      <th>Timely reviews</th>
+      <td>5188.00</td>
+      <td>4038.00</td>
+    </tr>
+    <tr>
+      <th>Expired holds</th>
+      <td>765.00</td>
+      <td>919.00</td>
+    </tr>
+    <tr>
+      <th>Expiry (% of holds)</th>
+      <td>12.85</td>
+      <td>18.54</td>
+    </tr>
+    <tr>
+      <th>Cleared holds</th>
+      <td>5823.00</td>
+      <td>4817.00</td>
+    </tr>
+    <tr>
+      <th>Unresolved held</th>
+      <td>0.00</td>
+      <td>0.00</td>
+    </tr>
+    <tr>
+      <th>Unresolved reviewed</th>
+      <td>0.00</td>
+      <td>0.00</td>
+    </tr>
+  </tbody>
+</table></div>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Policy</th>
+      <th>Rules</th>
+      <th>Logistic</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Holdout confirmed fraud</th>
+      <td>1161.00</td>
+      <td>1161.00</td>
+    </tr>
+    <tr>
+      <th>Fraud reached</th>
+      <td>114.00</td>
+      <td>118.00</td>
+    </tr>
+    <tr>
+      <th>Fraud missed</th>
+      <td>1047.00</td>
+      <td>1043.00</td>
+    </tr>
+    <tr>
+      <th>Recall (%)</th>
+      <td>9.82</td>
+      <td>10.16</td>
+    </tr>
+    <tr>
+      <th>Reviews with known labels</th>
+      <td>5188.00</td>
+      <td>4038.00</td>
+    </tr>
+    <tr>
+      <th>Known-label precision (%)</th>
+      <td>2.20</td>
+      <td>2.92</td>
+    </tr>
+    <tr>
+      <th>Exposure surfaced ($)</th>
+      <td>73917.90</td>
+      <td>61897.46</td>
+    </tr>
+  </tbody>
+</table></div>
+<h2>3. Which confirmed cases each policy reached</h2>
+<p>Match the saved timely-review flags for each confirmed case at the 5% cap. The week of December 1 runs from December 1 through December 7 in UTC, based on checkout time. Remaining weeks include every other holdout arrival.</p>
+<details><summary>Python · Cell 3</summary><pre><code>periods = pd.DataFrame(snapshot[&quot;overlap_by_period&quot;]).set_index(&quot;period&quot;)
+total = periods.sum()
+paired = pd.concat([total.to_frame().T.rename(index={0: &quot;All holdout weeks&quot;}), periods])
+groups = [&quot;both&quot;, &quot;rules_only&quot;, &quot;logistic_only&quot;, &quot;neither&quot;]
+assert paired[groups].sum(axis=1).eq(paired.confirmed).all()
+assert total.confirmed == labels[&quot;Confirmed fraud&quot;]
+for method in (&quot;Rules&quot;, &quot;Logistic&quot;):
+    assert total.both + total[method.lower() + &quot;_only&quot;] == workload.loc[method, &quot;Fraud reached&quot;]
+display(paired[[&quot;confirmed&quot;, *groups]].rename(columns={
+    &quot;confirmed&quot;: &quot;Confirmed cases&quot;, &quot;both&quot;: &quot;Both policies&quot;, &quot;rules_only&quot;: &quot;Rules only&quot;,
+    &quot;logistic_only&quot;: &quot;Logistic only&quot;, &quot;neither&quot;: &quot;Neither policy&quot;,
+}))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Confirmed cases</th>
+      <th>Both policies</th>
+      <th>Rules only</th>
+      <th>Logistic only</th>
+      <th>Neither policy</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>All holdout weeks</th>
+      <td>1161</td>
+      <td>57</td>
+      <td>57</td>
+      <td>61</td>
+      <td>986</td>
+    </tr>
+    <tr>
+      <th>Week of December 1</th>
+      <td>171</td>
+      <td>12</td>
+      <td>3</td>
+      <td>13</td>
+      <td>143</td>
+    </tr>
+    <tr>
+      <th>Remaining weeks</th>
+      <td>990</td>
+      <td>45</td>
+      <td>54</td>
+      <td>48</td>
+      <td>843</td>
+    </tr>
+  </tbody>
+</table></div>
+<p>The week of December 1 accounts for the direction of the result. Logistic reached 25 cases that week and rules reached 15. Across the other weeks, rules reached 99 and logistic reached 93.</p>
+<h2>4. Why confirmed cases were missed</h2>
+<p>A case can be missed because it never entered review or because it was admitted without a timely review. The saved admission flag supports that distinction. The records do not distinguish a score-gate rejection from unavailable admission credits among orders that were never admitted. The count of cases neither policy admitted is a subset of the cases neither policy reached.</p>
+<details><summary>Python · Cell 4</summary><pre><code>miss_rows = []
+for period, row in paired.iterrows():
+    for method in (&quot;Rules&quot;, &quot;Logistic&quot;):
+        never = row[method.lower() + &quot;_never_admitted&quot;]
+        expired = row[method.lower() + &quot;_expired&quot;]
+        reached = row.both + row[method.lower() + &quot;_only&quot;]
+        assert reached + never + expired == row.confirmed
+        if period == &quot;All holdout weeks&quot;:
+            assert never + expired == workload.loc[method, &quot;Fraud missed&quot;]
+        miss_rows.append((period, method, never + expired, never, expired))
+
+misses = pd.DataFrame(miss_rows, columns=[&quot;Period&quot;, &quot;Policy&quot;, &quot;Confirmed cases missed&quot;,
+                                         &quot;Never admitted&quot;, &quot;Admitted without timely review&quot;])
+display(misses.set_index([&quot;Period&quot;, &quot;Policy&quot;]))
+display(paired[[&quot;neither&quot;, &quot;neither_admitted&quot;]].rename(columns={
+    &quot;neither&quot;: &quot;Reached by neither policy&quot;,
+    &quot;neither_admitted&quot;: &quot;Of those, admitted by neither policy&quot;,
+}))</code></pre></details>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th></th>
+      <th>Confirmed cases missed</th>
+      <th>Never admitted</th>
+      <th>Admitted without timely review</th>
+    </tr>
+    <tr>
+      <th>Period</th>
+      <th>Policy</th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="2" valign="top">All holdout weeks</th>
+      <th>Rules</th>
+      <td>1047</td>
+      <td>1031</td>
+      <td>16</td>
+    </tr>
+    <tr>
+      <th>Logistic</th>
+      <td>1043</td>
+      <td>1021</td>
+      <td>22</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Week of December 1</th>
+      <th>Rules</th>
+      <td>156</td>
+      <td>155</td>
+      <td>1</td>
+    </tr>
+    <tr>
+      <th>Logistic</th>
+      <td>146</td>
+      <td>141</td>
+      <td>5</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Remaining weeks</th>
+      <th>Rules</th>
+      <td>891</td>
+      <td>876</td>
+      <td>15</td>
+    </tr>
+    <tr>
+      <th>Logistic</th>
+      <td>897</td>
+      <td>880</td>
+      <td>17</td>
+    </tr>
+  </tbody>
+</table></div>
+<div class="table-wrap"><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Reached by neither policy</th>
+      <th>Of those, admitted by neither policy</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>All holdout weeks</th>
+      <td>986</td>
+      <td>958</td>
+    </tr>
+    <tr>
+      <th>Week of December 1</th>
+      <td>143</td>
+      <td>139</td>
+    </tr>
+    <tr>
+      <th>Remaining weeks</th>
+      <td>843</td>
+      <td>819</td>
+    </tr>
+  </tbody>
+</table></div>
+<p>Among the 986 confirmed cases neither policy reached, 958 never entered either queue. Rules missed 1,047 confirmed cases, including 16 expired confirmed holds. Logistic missed 1,043, including 22 expired confirmed holds. The larger expiry counts in the workload table include cleared holds as well.</p>
+<h2>5. Recommendation and limits</h2>
+<p>Rules are the deadline-first default for this simulated staffing schedule. Logistic held fewer cleared orders and reached four more cases overall, with more expiries and a case-count lead that depended on one week. A new locked test could use similar actual hold counts and a prespecified expiry limit to see whether the reduction in cleared holds transfers.</p>
+<p>The study uses a single synthetic year and fictional markets. Simulated outcomes, staffing and fulfillment deadlines do not establish what would happen at Apple or any real retailer. Exposure surfaced is the disputed amount on confirmed cases reviewed before deadline. Prevented losses, reviewer effectiveness and staffing requirements remain unmeasured.</p></main></html>

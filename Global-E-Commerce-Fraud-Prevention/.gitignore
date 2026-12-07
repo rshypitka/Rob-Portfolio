@@ -1,0 +1,8 @@
+# Only the six portfolio files are included.
+*
+!/.gitignore
+!/README.md
+!/fraud_prevention_closeout.ipynb
+!/fraud_prevention_closeout.html
+!/holdout_aggregates.json
+!/requirements.txt

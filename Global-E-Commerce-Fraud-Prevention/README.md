@@ -1,41 +1,32 @@
 # Global E-Commerce Fraud Prevention
 
-Independent portfolio study by Rob Shypitka
+**Which accepted electronics orders should a fixed-size analyst team hold before fulfillment?** This independent capstone builds 100,000 fictional orders in SQLite, compares seven scoring policies and evaluates the review queue on later winter arrivals.
 
-[Executed notebook](fraud_prevention_closeout.ipynb) · [Standalone offline report](fraud_prevention_closeout.html). Download the raw HTML and open it locally. Expand a Python panel to see how its tables were calculated.
+**Keep rules under the study's service limit.** On 11,820 winter orders, the random forest reached **70 of 391** confirmed fraud cases before fulfillment versus **40** for rules. It held **87 fewer cleared orders** and had **three fewer expired holds**. Of the orders each policy held, 181 of 510 forest holds expired (35.49%) versus 184 of 550 rules holds (33.45%). The increase exceeded the one-percentage-point limit set before fitting.
 
-## Executive summary
+**Test shorter intervals between review starts during pickup peaks.** In summer validation, starting reviews every 60 minutes instead of every 90 cut total forest expiries from 30 to 13 across pickup and shipping. Both schedules reached 45 confirmed cases in time. The next test should measure whether 60-minute starts reduce expired pickup holds during a new peak period, with the staffing budget agreed in advance.
 
-**Keep rules as the deadline-first default under the simulated staffing schedule.** At the shared 5% cap, logistic reached four more confirmed cases before deadline (118 versus 114) and held 1,006 fewer cleared orders. It also had 154 more expired holds (919 versus 765), or 18.54% of its holds versus 12.85% for rules. The December 1 week contributed a ten-case advantage for logistic. Across the remaining weeks, rules reached six more.
+## Read the study
 
-**What drove the tradeoff.** Both policies could hold up to 5,970 of 119,400 arrivals. Rules used 5,953 holds and logistic used 4,957. The two policies reached 118 cases that only one of them caught: 57 by rules only and 61 by logistic only. Both reached 57 cases and neither reached 986. Rules surfaced $73,917.90 in disputed exposure, compared with $61,897.46 for logistic. These are disputed amounts attached to confirmed cases reviewed before deadline. The study did not measure recoveries or losses prevented.
+- [Executed analysis notebook](fraud_prevention.ipynb) contains the generator, SQL audit, time splits, feature engineering, model tuning, calibration, queue, explainability, final evaluation and recommendations.
+- [Standalone HTML report](fraud_prevention.html) contains the full analysis, with expandable Python and embedded charts. Download and open locally to read offline.
+- [Companion learning guide](LEARNING_GUIDE.md) explains the analytical choices through worked examples and questions with answers.
 
-**Recommendation.** Retain rules when fewer holds expiring before fulfillment is the priority. Logistic merits another locked test if reducing cleared-order holds is a material business priority. Set an acceptable expiry limit and compare both policies at comparable actual workloads on a separate synthetic period or scenario before changing the default.
+## Inspect the attributes
 
-**Limitations.** The orders, fraud labels, staffing schedule and deadlines are synthetic. The results provide no evidence about Apple or any other real retailer. The final test covers one simulated year-end period, and the policies used different shares of the same cap. The recovered logistic pipeline reproduced the saved validation aggregates. Original per-order scores were unavailable for comparison.
+The report lists [all 33 SQLite columns](fraud_prevention.html#available-columns), the [26 base predictors and four engineered attributes](fraud_prevention.html#checkout-attributes), and the [55 columns received by the fitted forest](fraud_prevention.html#estimator-columns). Each inventory is visible with Python collapsed.
 
+[Confirmed versus cleared comparisons](fraud_prevention.html#fraud-vs-cleared) show observed values and missing readings. [Individual removal tests](fraud_prevention.html#attribute-contribution) compare each attribute on the same three chronological development folds. Device age and its dependent interaction had the largest effect. Removing them reduced mean average precision by 4.48 points. Removing the signup verification flag improved it by 0.39 points. The final score and queue fingerprints and all 25 original result tables reproduced after adding these diagnostics.
 
-## Evaluation design
+## Reproduce locally
 
-The simulation generated 500,000 accepted electronics orders across six fictional markets. The comparison uses the fixed November–December holdout of 119,400 orders and the rules and logistic policies locked before the final test. One pooled review team had a start slot every 15 UTC minutes and ten minutes per review. Pickup and shipping deadlines were 60 and 120 minutes, respectively. The final outcome feed closed May 1, 2026 at 00:00 UTC. Confirmed fraud required an order at least 60 days old with an eligible payment resolution visible by the cutoff. Refunds and fulfillment abuse were separate events.
-
-The closeout paired the saved hold and timely-review flags with the saved confirmed fraud outcomes. The original frozen order timestamps supplied the week split. It used the checkout week of December 1 through December 7 UTC and all remaining holdout weeks. A missed confirmed case was either never admitted or admitted without a timely review. The saved records do not identify which admission constraint rejected a never-admitted order.
-
-## Reproduce the aggregate report
-
-Run the notebook from this folder with Python 3.14.3 in a local Jupyter kernel. The public notebook reproduces the five reported tables from saved aggregates in the bundled JSON. Model training and the queue simulation are outside the scope of the public notebook. The report can be reviewed without a Python environment.
+The notebook creates a fresh in-memory database on each run. It needs no input files, network calls, trained models or external services. Use Python 3.14.3 and a virtual environment with the [pinned packages](requirements.txt). The verified local SQLite version was 3.50.4. XGBoost on macOS requires a compatible OpenMP runtime.
 
 ```sh
 python3.14 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
-| File | Contents |
-|---|---|
-| `README.md` | Decision, evidence, limitations and reproduction instructions |
-| `fraud_prevention_closeout.ipynb` | Executed aggregate analysis |
-| `fraud_prevention_closeout.html` | Offline report with expandable Python |
-| `holdout_aggregates.json` | Final results and paired case counts at the 5% cap |
-| `requirements.txt` | Pinned notebook dependencies |
-| `.gitignore` | Allowlist of these six release files |
+Open the notebook in VS Code with the Python and Jupyter extensions, select that environment, and choose **Restart Kernel and Run All**. The final checkout cohort contains 11,820 orders. Its scores and queue paths are hashed before final outcomes are generated. Two fresh local kernel runs reproduced the final score and queue hashes and all final evaluation tables. Numeric rounding or score hashes may vary across numerical libraries and platforms.
+
+All payment outcomes, market patterns, costs, retail deadlines and staffing are simulation assumptions. Disputed exposure surfaced measures an opportunity to intervene. Actual loss prevention and reviewer effectiveness were outside the study.

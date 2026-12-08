@@ -61,10 +61,11 @@ ridge regression with a comparable-car median for French government auctions.
 On later sales, ridge cut mean absolute error by 19.7%. Its review rule flagged
 14.9% of lots and missed 86 of 218 errors of at least €5,000.
 
-[Global E-Commerce Fraud Prevention](./Global-E-Commerce-Fraud-Prevention/)
-compares rules and logistic regression for reviewing synthetic orders before
-fulfillment. On the sealed holdout, rules had fewer expired holds, while
-logistic held fewer cleared orders and reached four more confirmed cases.
+[Global E-Commerce Fraud Prevention](./Global-E-Commerce-Fraud-Prevention/README.md)
+compares seven review policies on 100,000 synthetic electronics orders. In winter,
+the random forest reached 30 more fraud cases before fulfillment and held 87 fewer
+cleared orders than rules. Rules remained the default because the forest exceeded
+the study's limit on the share of holds that expired.
 
 ---
 
